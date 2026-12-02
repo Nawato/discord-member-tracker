@@ -7,6 +7,7 @@ import {
 } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type CommandDeps, runCommand } from '../src/commands/index.js';
+import { data as memberData } from '../src/commands/member.js';
 import { createEventRepo, type EventRepo } from '../src/db/repositories/events.js';
 import { createMembersRepo, type MemberRepo } from '../src/db/repositories/members.js';
 import { createSettingsRepo, type SettingsRepo } from '../src/db/repositories/settings.js';
@@ -193,6 +194,15 @@ describe('member command', () => {
       });
     }
   }
+
+  it('should describe actor erasure', () => {
+    const json = memberData.toJSON();
+    const forget = json.options?.find((option) => option.name === 'forget');
+
+    expect(forget?.description).toBe(
+      "Erase stored data, history, and actor references from other members' history.",
+    );
+  });
 
   it('should defer info before fetching', async () => {
     storeMember();

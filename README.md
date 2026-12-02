@@ -25,10 +25,13 @@ join is processed can show `Unknown`.
 
 Phase 6 adds `/member info`, `/member history`, and `/member forget` for live
 and stored snapshots, event history, and erasure, plus per-guild retention.
-Events and departed-member snapshots older than `/settings retention
-days:<0-365>` are purged on startup and every 24 hours; `0` keeps them forever.
-Purging an expired departed member also deletes all of their events through the
-database cascade. Retention defaults to 90 days.
+Events older than `/settings retention days:<0-365>` are purged on startup and
+every 24 hours; `0` keeps them forever. A departed member is purged only once
+`left_at` is older than the cutoff and all of their events are older than the
+cutoff, and the purge then deletes any remaining events through the database
+cascade. Synthetic placeholder rows with no profile and an expired
+`last_seen_at` are also purged when their events are expired. Active and
+populated snapshots are retained. Retention defaults to 90 days.
 
 Phase 7 adds GitHub Actions CI and deployment assets: a multi-stage Docker
 image and a hardened systemd unit. CI runs typecheck, lint, tests, and the
@@ -115,18 +118,19 @@ attribution, or lacks Manage Guild.
 | `/settings bots enabled:<bool>`                                                                           | Include or exclude bot activity in logs.        |
 | `/settings enabled enabled:<bool>`                                                                        | Turn all member logging on or off.              |
 | `/settings retention days:<0-365>`                                                                        | Set snapshot/event retention; `0` = forever     |
-| `/member info user:<@user>`                                                                               | Show live and stored member data.               |
+| `/member info user:<@user>`                                                                               | Show live member data with stored fallback.     |
 | `/member history user:<@user> page:<integer>`                                                             | Show recent events, 10 per page.                |
-| `/member forget user:<@user>`                                                                             | Erase stored member data and event history.     |
+| `/member forget user:<@user>`                                                                             | Erase data, history, and actor references.      |
 
-Retention defaults to 90 days. `/member info` prefers live guild data and falls
-back to the stored snapshot for departed members. `/member history` shows the
-event type, moderator, reason or timeout reason, changed categories or labels,
-avatar changes, and role counts. `/member forget` permanently deletes that
-member's snapshot and event history for the server and deletes events in other
-members' histories where that user was the moderator. It does not write a
-tombstone: a backup taken before the erase still contains the data until local
-retention prunes it or the offsite copy is deleted.
+Retention defaults to 90 days. `/member info` shows live guild data and falls
+back to the stored snapshot when no live member is available; stored tenure is
+a fallback only. `/member history` shows the event type, actor, reason or
+timeout reason, changed categories or labels, avatar changes, and role counts.
+`/member forget` permanently deletes that member's snapshot and event history
+for the server and deletes events in other members' histories where that user
+was the actor. It does not write a tombstone: a backup taken before the erase
+still contains the data until local retention prunes it or the offsite copy is
+deleted.
 
 ## Startup
 
@@ -141,9 +145,10 @@ resolved. Granting Manage Guild, setting a log channel, or enabling the
 `invites` toggle after startup takes effect without a restart, but a restart is
 recommended to avoid the first `Unknown` invite; member seeding also benefits
 from a restart. On startup, and every 24 hours after that, the bot purges
-stored events and departed-member snapshots older than each guild's retention
-setting for every guild with stored settings, including guilds the bot has left,
-and logs the deleted count when anything is removed.
+expired stored events, departed-member snapshots, and synthetic placeholders
+according to each guild's retention setting for every guild with stored
+settings, including guilds the bot has left, and logs the deleted count when
+anything is removed.
 
 ## Privacy
 
@@ -170,16 +175,18 @@ when the bot cannot view the audit log for kick, ban, unban, and timeout
 attribution or lacks Manage Guild, so review broad role overrides as well.
 
 Retention defaults to 90 days per guild. Events older than the setting are
-purged on startup and every 24 hours. A departed member whose `left_at` is older
-than the setting has their snapshot and all of their events deleted through the
-database cascade. Snapshot rows without a leave time are never auto-purged: this
-covers active members and hackban or offline placeholders for users who never
-joined, so remove them with `/member forget user:<@user>` or a manual SQLite
-cleanup. `/settings retention days:0` keeps all data forever. Snapshots for
-current members are kept so `/member info` can show stored tenure.
-`/member forget user:<@user>` immediately erases that member's snapshot and
-event history for the server, deletes events in other members' histories where
-the erased user was the moderator, and leaves no tombstone. `/settings view`
+purged on startup and every 24 hours. A departed member is purged only once
+`left_at` is older than the cutoff and all of their events are older than the
+cutoff; the snapshot and any remaining events are then deleted through the
+database cascade. Synthetic placeholder rows with no profile and an expired
+`last_seen_at` are also purged when their events are expired. Active members
+and populated snapshots are retained, including rows without `left_at`, so
+remove them with `/member forget user:<@user>` or a manual SQLite cleanup.
+`/settings retention days:0` keeps all data forever. `/member info` uses live
+guild data and falls back to the stored snapshot; stored tenure is a fallback
+only. `/member forget user:<@user>` immediately erases that member's snapshot
+and event history for the server, deletes events in other members' histories
+where the erased user was the actor, and leaves no tombstone. `/settings view`
 shows the current retention setting. Backups copy the full SQLite database, so
 they contain snapshot, event, and settings data; backups are written owner-only,
 pruned locally after seven days unless copied offsite, and offsite copies need
@@ -306,8 +313,8 @@ directory is left unchanged; the script warns when group or others can access
 it, so restrict it with `chmod 700` yourself. Temporary and final backup files
 are written with mode `0600`; `backupDb` also applies an owner-only umask while
 it runs, so library callers get private temp files and the caller's umask is
-restored afterward. Each run prunes `tracker-*.sqlite` files older than seven
-days and never logs credentials.
+restored afterward. Each run prunes files matching `tracker-YYYY-MM-DD.sqlite`
+older than seven days and never logs credentials.
 
 For the systemd deployment, run the compiled script as `discordbot` and keep
 backups in the state directory:

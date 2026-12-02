@@ -48,7 +48,7 @@ builder.addSubcommand((subcommand) =>
 builder.addSubcommand((subcommand) =>
   subcommand
     .setName('forget')
-    .setDescription('Erase stored data and event history for one member.')
+    .setDescription("Erase stored data, history, and actor references from other members' history.")
     .addUserOption((option) =>
       option.setName('user').setDescription('Member whose data to erase.').setRequired(true),
     ),
