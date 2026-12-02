@@ -1,7 +1,15 @@
 import type { GuildMember, PartialGuildMember } from 'discord.js';
 import { buildMemberUpdate, type MemberUpdateView } from '../embeds/memberUpdate.js';
-import { diffName, diffRoles, diffTimeout, type RoleChange } from '../lib/diff.js';
+import {
+  diffBoost,
+  diffName,
+  diffRoles,
+  diffScreening,
+  diffTimeout,
+  type RoleChange,
+} from '../lib/diff.js';
 import type { TrackerDeps } from './join.js';
+import { auditModerator } from './moderation.js';
 
 type RoleEntry = { id: string; name: string };
 
@@ -88,9 +96,27 @@ export async function handleMemberUpdate(
       )
     : null;
 
+  const boost = settings.logBoosts
+    ? diffBoost(oldMember.premiumSinceTimestamp, newMember.premiumSinceTimestamp)
+    : null;
+
+  const screening = settings.logJoins ? diffScreening(oldMember.pending, newMember.pending) : null;
+
   const channelId = settings.logChannelId;
-  if (!channelId || (!nickname && !serverAvatar && !roles && !timeout)) {
+  if (!channelId || (!nickname && !serverAvatar && !roles && !timeout && !boost && !screening)) {
     return;
+  }
+
+  let timeoutActor: { id: string; name: string } | null = null;
+  let timeoutReason: string | null = null;
+
+  if (timeout && timeout.state !== 'expired' && deps.audit) {
+    const match = await deps.audit(newMember.guild, 'timeout', userId, now.getTime(), {
+      fresh: true,
+      timeoutState: timeout.state,
+    });
+    timeoutActor = auditModerator(match);
+    timeoutReason = match?.reason ?? null;
   }
 
   const view: MemberUpdateView = {
@@ -103,6 +129,10 @@ export async function handleMemberUpdate(
     serverAvatar: serverAvatar ?? undefined,
     roles: roles ?? undefined,
     timeout: timeout ?? undefined,
+    boost: boost ?? undefined,
+    screening: screening ?? undefined,
+    timeoutActor,
+    timeoutReason,
   };
 
   try {

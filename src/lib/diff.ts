@@ -6,6 +6,7 @@ export type ProfileChange = {
 };
 export type RoleChange = { added: string[]; removed: string[] };
 export type TimeoutChange = { state: 'applied' | 'removed' | 'expired'; until: Date | null };
+export type BoostChange = { state: 'started' | 'ended' };
 
 export function diffName(before: string | null, after: string | null): NameChange | null {
   if (before === after) {
@@ -46,6 +47,21 @@ export function diffTimeout(
   }
 
   return { state: 'removed', until: null };
+}
+
+export function diffBoost(before: number | null, after: number | null): BoostChange | null {
+  if (before === null && after !== null) {
+    return { state: 'started' };
+  }
+  if (before !== null && after === null) {
+    return { state: 'ended' };
+  }
+
+  return null;
+}
+
+export function diffScreening(before: boolean, after: boolean): boolean | null {
+  return before && !after ? true : null;
 }
 
 export function diffProfile(

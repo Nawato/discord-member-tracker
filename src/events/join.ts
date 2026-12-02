@@ -2,16 +2,25 @@ import type { EmbedBuilder, Guild, GuildMember } from 'discord.js';
 import type { MemberRepo, MemberSnapshot } from '../db/repositories/members.js';
 import type { SettingsRepo } from '../db/repositories/settings.js';
 import { buildJoin } from '../embeds/join.js';
+import type { findAudit, findLeaveAction } from '../lib/audit.js';
 import type { Logger } from '../lib/logger.js';
+import { clearBan } from '../lib/recent.js';
 
 export type TrackerDeps = {
   settings: SettingsRepo;
   members: MemberRepo;
   send: (guild: Guild, channelId: string, embed: EmbedBuilder) => Promise<void>;
   logger: Logger;
+  audit?: typeof findAudit;
+  leaveAudit?: typeof findLeaveAction;
+  recentBans?: Map<string, number>;
 };
 
 export async function handleJoin(member: GuildMember, deps: TrackerDeps): Promise<void> {
+  if (deps.recentBans) {
+    clearBan(deps.recentBans, member.guild.id, member.user.id);
+  }
+
   const settings = deps.settings.get(member.guild.id);
   if (!settings.enabled) {
     return;

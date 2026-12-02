@@ -15,6 +15,7 @@ const visibleCategories = [
   'profile',
   'roles',
   'moderation',
+  'boosts',
 ] as const satisfies readonly Category[];
 
 const categoryFields = {

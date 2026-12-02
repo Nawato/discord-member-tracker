@@ -5,6 +5,7 @@ import { createMembersRepo, type MemberRepo } from '../src/db/repositories/membe
 import { createSettingsRepo, type SettingsRepo } from '../src/db/repositories/settings.js';
 import { handleJoin, type TrackerDeps } from '../src/events/join.js';
 import type { Logger } from '../src/lib/logger.js';
+import { banKey } from '../src/lib/recent.js';
 import { openTestDb } from './helpers/db.js';
 
 const guildId = 'guild-1';
@@ -61,8 +62,8 @@ describe('join', () => {
     db.close();
   });
 
-  function deps(): TrackerDeps {
-    return { settings, members, send, logger };
+  function deps(overrides: Partial<TrackerDeps> = {}): TrackerDeps {
+    return { settings, members, send, logger, ...overrides };
   }
 
   it('should store member and send embed', async () => {
@@ -85,6 +86,28 @@ describe('join', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(guild, channelId, expect.any(EmbedBuilder));
     expect(send.mock.calls[0]?.[2].data.title).toBe('Member joined');
+  });
+
+  it('should clear recent ban', async () => {
+    settings.setChannel(guildId, channelId);
+    const recentBans = new Map([[banKey(guildId, userId), Date.now()]]);
+
+    await handleJoin(fakeMember(guild), deps({ recentBans }));
+
+    expect(recentBans.size).toBe(0);
+  });
+
+  it('should clear only matching guild ban', async () => {
+    settings.setChannel(guildId, channelId);
+    const recentBans = new Map([
+      [banKey(guildId, userId), Date.now()],
+      [banKey('guild-2', userId), Date.now()],
+    ]);
+
+    await handleJoin(fakeMember(guild), deps({ recentBans }));
+
+    expect(recentBans.has(banKey(guildId, userId))).toBe(false);
+    expect(recentBans.has(banKey('guild-2', userId))).toBe(true);
   });
 
   it('should skip disabled guild', async () => {

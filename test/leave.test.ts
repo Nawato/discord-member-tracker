@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { Collection, type Guild, type GuildMember, type Role } from 'discord.js';
+import { Collection, type EmbedBuilder, type Guild, type GuildMember, type Role } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import {
   createMembersRepo,
@@ -9,7 +9,9 @@ import {
 import { createSettingsRepo, type SettingsRepo } from '../src/db/repositories/settings.js';
 import type { TrackerDeps } from '../src/events/join.js';
 import { handleLeave } from '../src/events/leave.js';
+import type { AuditMatch } from '../src/lib/audit.js';
 import type { Logger } from '../src/lib/logger.js';
+import { banKey } from '../src/lib/recent.js';
 import { openTestDb } from './helpers/db.js';
 
 const guildId = 'guild-1';
@@ -19,6 +21,8 @@ const storedJoinedAt = new Date('2025-06-01T00:00:00.000Z');
 const memberJoinedAt = new Date('2025-12-01T00:00:00.000Z');
 const createdAt = new Date('2024-01-01T00:00:00.000Z');
 const avatarUrl = 'https://cdn.example/avatar.png';
+
+type LeaveAuditFn = NonNullable<TrackerDeps['leaveAudit']>;
 
 function fakeGuild(): Guild {
   return { id: guildId, name: 'Test Guild', memberCount: 42 } as unknown as Guild;
@@ -55,6 +59,29 @@ function fakeMember(
   } as unknown as GuildMember;
 }
 
+function auditMatch(overrides: Partial<AuditMatch> = {}): AuditMatch {
+  return {
+    executorId: 'mod-1',
+    executorName: 'moderator',
+    reason: 'rule break',
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+function leaveAuditFor(
+  action: 'kick' | 'ban' | null,
+  match: AuditMatch = auditMatch(),
+): Mock<LeaveAuditFn> {
+  const audit = vi.fn<LeaveAuditFn>();
+  audit.mockResolvedValue(action ? { action, match } : null);
+  return audit;
+}
+
+function field(embed: EmbedBuilder | undefined, name: string) {
+  return embed?.data.fields?.find((entry) => entry.name === name);
+}
+
 describe('leave', () => {
   let db: DatabaseSync;
   let settings: SettingsRepo;
@@ -78,8 +105,8 @@ describe('leave', () => {
     db.close();
   });
 
-  function deps(): TrackerDeps {
-    return { settings, members, send, logger };
+  function deps(overrides: Partial<TrackerDeps> = {}): TrackerDeps {
+    return { settings, members, send, logger, ...overrides };
   }
 
   function seed(overrides: Partial<MemberSnapshot> = {}): void {
@@ -161,10 +188,12 @@ describe('leave', () => {
   it('should skip bot when bot logging off', async () => {
     settings.setChannel(guildId, channelId);
     seed();
+    const leaveAudit = leaveAuditFor('kick');
 
-    await handleLeave(fakeMember(guild, { bot: true }), deps());
+    await handleLeave(fakeMember(guild, { bot: true }), deps({ leaveAudit }));
 
     expect(send).not.toHaveBeenCalled();
+    expect(leaveAudit).not.toHaveBeenCalled();
     expect(members.get(guildId, userId)?.leftAt).toEqual(expect.any(String));
   });
 
@@ -188,6 +217,132 @@ describe('leave', () => {
     const fields = send.mock.calls[0]?.[2].data.fields ?? [];
     expect(fields.some((entry) => entry.name === 'Joined')).toBe(false);
     expect(fields.some((entry) => entry.name === 'Time in server')).toBe(false);
+  });
+
+  it('should log kick with moderator', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const leaveAudit = leaveAuditFor('kick', auditMatch({ reason: 'spam' }));
+
+    await handleLeave(fakeMember(guild), deps({ leaveAudit }));
+
+    expect(send).toHaveBeenCalledTimes(1);
+    const embed = send.mock.calls[0]?.[2];
+    expect(embed?.data.title).toBe('Member kicked');
+    expect(field(embed, 'Moderator')?.value).toBe('<@mod-1> (moderator)');
+    expect(field(embed, 'Reason')?.value).toBe('spam');
+    expect(leaveAudit).toHaveBeenCalledTimes(1);
+    expect(leaveAudit).toHaveBeenCalledWith(
+      guild,
+      userId,
+      storedJoinedAt.getTime(),
+      expect.any(Number),
+    );
+    expect(members.get(guildId, userId)?.leftAt).toEqual(expect.any(String));
+  });
+
+  it('should skip audit without channel', async () => {
+    seed();
+    const leaveAudit = leaveAuditFor('kick');
+
+    await handleLeave(fakeMember(guild), deps({ leaveAudit }));
+
+    expect(send).not.toHaveBeenCalled();
+    expect(leaveAudit).not.toHaveBeenCalled();
+    expect(members.get(guildId, userId)?.leftAt).toEqual(expect.any(String));
+  });
+
+  it('should skip audit when moderation off', async () => {
+    settings.setChannel(guildId, channelId);
+    settings.setCategory(guildId, 'moderation', false);
+    seed();
+    const leaveAudit = leaveAuditFor('kick');
+
+    await handleLeave(fakeMember(guild), deps({ leaveAudit }));
+
+    expect(leaveAudit).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[2].data.title).toBe('Member left');
+  });
+
+  it('should suppress leave when audit finds ban', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const leaveAudit = leaveAuditFor('ban');
+
+    await handleLeave(fakeMember(guild), deps({ leaveAudit }));
+
+    expect(send).not.toHaveBeenCalled();
+    expect(leaveAudit).toHaveBeenCalledTimes(1);
+    expect(members.get(guildId, userId)?.leftAt).toEqual(expect.any(String));
+  });
+
+  it('should suppress leave for recent ban', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const leaveAudit = leaveAuditFor(null);
+    const recentBans = new Map([[banKey(guildId, userId), Date.now()]]);
+
+    await handleLeave(fakeMember(guild), deps({ leaveAudit, recentBans }));
+
+    expect(send).not.toHaveBeenCalled();
+    expect(leaveAudit).not.toHaveBeenCalled();
+    expect(recentBans.size).toBe(0);
+  });
+
+  it('should ignore recent ban from another guild', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const leaveAudit = leaveAuditFor(null);
+    const recentBans = new Map([[banKey('guild-2', userId), Date.now()]]);
+
+    await handleLeave(fakeMember(guild), deps({ leaveAudit, recentBans }));
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[2].data.title).toBe('Member left');
+    expect(leaveAudit).toHaveBeenCalledTimes(1);
+    expect(recentBans.has(banKey('guild-2', userId))).toBe(true);
+  });
+
+  it('should ignore stale recent ban', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const leaveAudit = leaveAuditFor(null);
+    const recentBans = new Map([[banKey(guildId, userId), Date.now() - 15_001]]);
+
+    await handleLeave(fakeMember(guild), deps({ leaveAudit, recentBans }));
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[2].data.title).toBe('Member left');
+    expect(leaveAudit).toHaveBeenCalledTimes(1);
+  });
+
+  it('should log leave when audit finds nothing', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const leaveAudit = leaveAuditFor(null);
+
+    await handleLeave(fakeMember(guild), deps({ leaveAudit }));
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[2].data.title).toBe('Member left');
+    expect(leaveAudit).toHaveBeenCalledTimes(1);
+  });
+
+  it('should log kick send failure', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    send.mockRejectedValue(new Error('boom'));
+    const leaveAudit = leaveAuditFor('kick');
+
+    await expect(handleLeave(fakeMember(guild), deps({ leaveAudit }))).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error), guildId, userId }),
+      'Failed to send kick log',
+    );
+    expect(members.get(guildId, userId)?.leftAt).toEqual(expect.any(String));
   });
 
   it('should log send failure', async () => {

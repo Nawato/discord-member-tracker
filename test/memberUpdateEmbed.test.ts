@@ -122,6 +122,65 @@ describe('member update embed', () => {
     expect(field(embed, 'Timeout')?.value).toBe('Expired');
   });
 
+  it('should render timeout actor and reason', () => {
+    const embed = buildMemberUpdate(
+      memberView({
+        timeoutActor: { id: '234567890123456789', name: 'Mod_*Name*' },
+        timeoutReason: 'Too _loud_',
+      }),
+    );
+    const seconds = Math.floor(until.getTime() / 1000);
+
+    expect(field(embed, 'Timeout')?.value).toBe(
+      `Until <t:${seconds}:F>\nBy <@234567890123456789> (Mod\\_\\*Name\\*)\nReason: Too \\_loud\\_`,
+    );
+  });
+
+  it('should render timeout actor without name', () => {
+    const embed = buildMemberUpdate(
+      memberView({ timeoutActor: { id: '234567890123456789', name: '' } }),
+    );
+    const seconds = Math.floor(until.getTime() / 1000);
+
+    expect(field(embed, 'Timeout')?.value).toBe(`Until <t:${seconds}:F>\nBy <@234567890123456789>`);
+  });
+
+  it('should omit absent timeout actor and reason', () => {
+    const embed = buildMemberUpdate(memberView({ timeoutActor: null, timeoutReason: null }));
+    const seconds = Math.floor(until.getTime() / 1000);
+
+    expect(field(embed, 'Timeout')?.value).toBe(`Until <t:${seconds}:F>`);
+  });
+
+  it('should truncate timeout details to the field limit', () => {
+    const embed = buildMemberUpdate(memberView({ timeoutReason: 'x'.repeat(2000) }));
+    const value = field(embed, 'Timeout')?.value ?? '';
+
+    expect(value.startsWith('Until ')).toBe(true);
+    expect(value.length).toBeLessThanOrEqual(1024);
+    expect(value.endsWith('…')).toBe(true);
+  });
+
+  it('should render started and ended boosts', () => {
+    const started = buildMemberUpdate(memberView({ boost: { state: 'started' } }));
+    const ended = buildMemberUpdate(memberView({ boost: { state: 'ended' } }));
+
+    expect(field(started, 'Boost')?.value).toBe('Started');
+    expect(field(ended, 'Boost')?.value).toBe('Ended');
+  });
+
+  it('should render completed screening', () => {
+    const embed = buildMemberUpdate(memberView({ screening: true }));
+
+    expect(field(embed, 'Screening')?.value).toBe('Completed');
+  });
+
+  it('should omit inactive screening', () => {
+    const embed = buildMemberUpdate(memberView({ screening: false }));
+
+    expect(field(embed, 'Screening')).toBeUndefined();
+  });
+
   it('should omit optional fields when absent', () => {
     const embed = buildMemberUpdate(
       memberView({

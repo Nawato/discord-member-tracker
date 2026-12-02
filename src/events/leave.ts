@@ -1,7 +1,10 @@
 import type { GuildMember, PartialGuildMember } from 'discord.js';
 import type { MemberSnapshot } from '../db/repositories/members.js';
 import { buildLeave } from '../embeds/leave.js';
+import { buildModeration } from '../embeds/moderation.js';
+import { takeBan } from '../lib/recent.js';
 import type { TrackerDeps } from './join.js';
+import { auditModerator } from './moderation.js';
 
 export async function handleLeave(
   member: GuildMember | PartialGuildMember,
@@ -34,10 +37,55 @@ export async function handleLeave(
   deps.members.upsert(snapshot);
 
   const channelId = settings.logChannelId;
-  if (!channelId || !settings.logLeaves) {
+
+  if (
+    deps.recentBans &&
+    takeBan(deps.recentBans, member.guild.id, member.user.id, leftAt.getTime())
+  ) {
     return;
   }
-  if (snapshot.isBot && !settings.logBots) {
+
+  if (!channelId || (snapshot.isBot && !settings.logBots)) {
+    return;
+  }
+
+  if (settings.logModeration && deps.leaveAudit) {
+    const leave = await deps.leaveAudit(
+      member.guild,
+      member.user.id,
+      joinedAt?.getTime() ?? 0,
+      leftAt.getTime(),
+    );
+
+    if (leave?.action === 'ban') {
+      return;
+    }
+
+    if (leave) {
+      const embed = buildModeration({
+        action: 'kick',
+        userId: snapshot.userId,
+        username,
+        avatarUrl,
+        guildName: member.guild.name,
+        occurredAt: leave.match.createdAt,
+        moderator: auditModerator(leave.match),
+        reason: leave.match.reason,
+      });
+
+      try {
+        await deps.send(member.guild, channelId, embed);
+      } catch (error) {
+        deps.logger.error(
+          { err: error, guildId: snapshot.guildId, userId: snapshot.userId },
+          'Failed to send kick log',
+        );
+      }
+      return;
+    }
+  }
+
+  if (!settings.logLeaves) {
     return;
   }
 

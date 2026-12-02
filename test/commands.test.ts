@@ -106,11 +106,18 @@ function buildDeps(overrides: Partial<CommandDeps> = {}): CommandDeps {
   };
 }
 
-function fakeGuild(): Guild {
+type GuildOptions = {
+  canViewAudit?: boolean | null;
+};
+
+function fakeGuild({ canViewAudit = true }: GuildOptions = {}): Guild {
   return {
     id: guildId,
     name: 'Test Guild',
     roles: { everyone: { id: guildId } },
+    members: {
+      me: canViewAudit === null ? null : { permissions: { has: () => canViewAudit } },
+    },
   } as unknown as Guild;
 }
 
@@ -263,6 +270,7 @@ describe('commands', () => {
       'profile',
       'roles',
       'moderation',
+      'boosts',
     ]);
   });
 
@@ -349,6 +357,23 @@ describe('settings', () => {
     ]);
   });
 
+  it('should toggle boosts', async () => {
+    const settings = fakeSettings();
+    const { interaction, replies } = fakeInteraction({
+      commandName: 'settings',
+      subcommand: 'toggle',
+      strings: { category: 'boosts' },
+      booleans: { enabled: false },
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(settings.setCategory).toHaveBeenCalledWith(guildId, 'boosts', false);
+    expect(replies).toEqual([
+      { content: 'Boosts logging disabled.', flags: MessageFlags.Ephemeral },
+    ]);
+  });
+
   it('should show channel and toggles', async () => {
     const settings = fakeSettings({
       logChannelId: channelId,
@@ -356,6 +381,7 @@ describe('settings', () => {
       logJoins: false,
       logProfile: false,
       logModeration: false,
+      logBoosts: false,
     });
     const { interaction, replies } = fakeInteraction({
       commandName: 'settings',
@@ -374,6 +400,7 @@ describe('settings', () => {
       'Profile',
       'Roles',
       'Moderation',
+      'Boosts',
     ]);
     expect(fieldValue(replies, 'Log channel')).toBe(`<#${channelId}>`);
     expect(fieldValue(replies, 'Enabled')).toBe('Disabled');
@@ -382,6 +409,7 @@ describe('settings', () => {
     expect(fieldValue(replies, 'Profile')).toBe('Disabled');
     expect(fieldValue(replies, 'Roles')).toBe('Enabled');
     expect(fieldValue(replies, 'Moderation')).toBe('Disabled');
+    expect(fieldValue(replies, 'Boosts')).toBe('Disabled');
   });
 
   it('should show unset channel', async () => {
@@ -428,7 +456,7 @@ describe('settings', () => {
 });
 
 describe('logchannel', () => {
-  it('should save valid channel', async () => {
+  it('should save valid channel with view audit log', async () => {
     const settings = fakeSettings();
     const checkChannel = vi.fn<CommandDeps['checkChannel']>().mockResolvedValue({ ok: true });
     const { interaction, replies, edits, deferrals, guild } = fakeInteraction({
@@ -444,6 +472,40 @@ describe('logchannel', () => {
     expect(deferrals).toEqual([{ flags: MessageFlags.Ephemeral }]);
     expect(replies).toHaveLength(0);
     expect(edits).toEqual([`Log channel set to <#${channelId}>.`]);
+  });
+
+  it('should warn without view audit log', async () => {
+    const settings = fakeSettings();
+    const { interaction, edits } = fakeInteraction({
+      commandName: 'logchannel',
+      subcommand: 'set',
+      guild: fakeGuild({ canViewAudit: false }),
+      channels: { channel: fakeChannel() },
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(settings.setChannel).toHaveBeenCalledWith(guildId, channelId);
+    expect(edits).toEqual([
+      `Log channel set to <#${channelId}>. Warning: the bot lacks View Audit Log; kick/ban/timeout attribution will be limited until the permission is granted.`,
+    ]);
+  });
+
+  it('should warn when bot member is missing', async () => {
+    const settings = fakeSettings();
+    const { interaction, edits } = fakeInteraction({
+      commandName: 'logchannel',
+      subcommand: 'set',
+      guild: fakeGuild({ canViewAudit: null }),
+      channels: { channel: fakeChannel() },
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(settings.setChannel).toHaveBeenCalledWith(guildId, channelId);
+    expect(edits).toEqual([
+      `Log channel set to <#${channelId}>. Warning: the bot lacks View Audit Log; kick/ban/timeout attribution will be limited until the permission is granted.`,
+    ]);
   });
 
   it('should warn when everyone can view', async () => {

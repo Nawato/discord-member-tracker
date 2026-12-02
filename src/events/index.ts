@@ -3,12 +3,14 @@ import { type Client, Events } from 'discord.js';
 import type { CommandDeps } from '../commands/index.js';
 import { createMembersRepo } from '../db/repositories/members.js';
 import { createSettingsRepo } from '../db/repositories/settings.js';
+import { findAudit, findLeaveAction } from '../lib/audit.js';
 import { checkChannel, sendLog } from '../lib/logChannel.js';
 import type { Logger } from '../lib/logger.js';
 import { handleInteraction } from './interactionCreate.js';
 import { handleJoin, type TrackerDeps } from './join.js';
 import { handleLeave } from './leave.js';
 import { handleMemberUpdate } from './memberUpdate.js';
+import { handleBan, handleUnban } from './moderation.js';
 import { seedGuilds } from './seed.js';
 import { handleUserUpdate } from './userUpdate.js';
 
@@ -25,7 +27,17 @@ export function registerEvents(
   const settings = createSettingsRepo(db);
   const members = createMembersRepo(db);
 
-  const trackerDeps: TrackerDeps = { settings, members, send: sendLog, logger };
+  const recentBans = new Map<string, number>();
+
+  const trackerDeps: TrackerDeps = {
+    settings,
+    members,
+    send: sendLog,
+    logger,
+    audit: findAudit,
+    leaveAudit: findLeaveAction,
+    recentBans,
+  };
   const commandDeps: CommandDeps = { settings, logger, checkChannel, send: sendLog };
 
   client.once(Events.ClientReady, () => {
@@ -43,6 +55,18 @@ export function registerEvents(
   client.on(Events.GuildMemberRemove, (member) => {
     void handleLeave(member, trackerDeps).catch((error) => {
       logFailure(error, logger, Events.GuildMemberRemove);
+    });
+  });
+
+  client.on(Events.GuildBanAdd, (ban) => {
+    void handleBan(ban, trackerDeps).catch((error) => {
+      logFailure(error, logger, Events.GuildBanAdd);
+    });
+  });
+
+  client.on(Events.GuildBanRemove, (ban) => {
+    void handleUnban(ban, trackerDeps).catch((error) => {
+      logFailure(error, logger, Events.GuildBanRemove);
     });
   });
 

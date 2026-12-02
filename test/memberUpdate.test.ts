@@ -9,6 +9,7 @@ import {
 import { createSettingsRepo, type SettingsRepo } from '../src/db/repositories/settings.js';
 import type { TrackerDeps } from '../src/events/join.js';
 import { handleMemberUpdate } from '../src/events/memberUpdate.js';
+import type { AuditKind, AuditMatch } from '../src/lib/audit.js';
 import type { Logger } from '../src/lib/logger.js';
 import { openTestDb } from './helpers/db.js';
 
@@ -16,6 +17,8 @@ const guildId = 'guild-1';
 const userId = 'user-1';
 const channelId = 'channel-1';
 const storedAt = new Date('2025-01-01T00:00:00.000Z');
+
+type AuditFn = NonNullable<TrackerDeps['audit']>;
 
 type FakeRole = string | { id: string; name: string };
 
@@ -25,6 +28,8 @@ type MemberOptions = {
   roles?: FakeRole[];
   everyone?: boolean;
   timeout?: number | null;
+  boost?: number | null;
+  pending?: boolean;
   partial?: boolean;
   bot?: boolean;
   username?: string;
@@ -65,6 +70,8 @@ function fakeMember(guild: Guild, options: MemberOptions = {}): GuildMember {
     avatar,
     roles: { cache: roles },
     communicationDisabledUntilTimestamp: options.timeout ?? null,
+    premiumSinceTimestamp: options.boost ?? null,
+    pending: options.pending ?? false,
     partial: options.partial ?? false,
     displayName: options.displayName ?? 'Test Display',
     displayAvatarURL: () => `https://cdn.example/display/${avatar ?? 'default'}.png`,
@@ -74,6 +81,22 @@ function fakeMember(guild: Guild, options: MemberOptions = {}): GuildMember {
 
 function field(embed: EmbedBuilder | undefined, name: string) {
   return embed?.data.fields?.find((entry) => entry.name === name);
+}
+
+function auditMatch(overrides: Partial<AuditMatch> = {}): AuditMatch {
+  return {
+    executorId: 'mod-1',
+    executorName: 'moderator',
+    reason: 'rule break',
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+function auditFor(matches: Partial<Record<AuditKind, AuditMatch>>): Mock<AuditFn> {
+  const audit = vi.fn<AuditFn>();
+  audit.mockImplementation(async (_guild, kind) => matches[kind] ?? null);
+  return audit;
 }
 
 describe('member update', () => {
@@ -99,8 +122,8 @@ describe('member update', () => {
     db.close();
   });
 
-  function deps(): TrackerDeps {
-    return { settings, members, send, logger };
+  function deps(overrides: Partial<TrackerDeps> = {}): TrackerDeps {
+    return { settings, members, send, logger, ...overrides };
   }
 
   function seed(overrides: Partial<MemberSnapshot> = {}): void {
@@ -154,34 +177,43 @@ describe('member update', () => {
     });
   });
 
-  it('should log removed timeout', async () => {
+  it('should log removed timeout with moderator and reason', async () => {
     settings.setChannel(guildId, channelId);
     seed();
+    const audit = auditFor({
+      timeout: auditMatch({ executorName: 'mod', reason: 'appeal' }),
+    });
 
     await handleMemberUpdate(
       fakeMember(guild, { timeout: Date.now() + 60_000 }),
       fakeMember(guild),
-      deps(),
+      deps({ audit }),
     );
 
     const embed = send.mock.calls[0]?.[2];
     expect(send).toHaveBeenCalledTimes(1);
-    expect(field(embed, 'Timeout')?.value).toBe('Removed');
+    expect(field(embed, 'Timeout')?.value).toBe('Removed\nBy <@mod-1> (mod)\nReason: appeal');
+    expect(audit).toHaveBeenCalledWith(guild, 'timeout', userId, expect.any(Number), {
+      fresh: true,
+      timeoutState: 'removed',
+    });
   });
 
-  it('should log expired timeout', async () => {
+  it('should log expired timeout without audit', async () => {
     settings.setChannel(guildId, channelId);
     seed();
+    const audit = auditFor({ timeout: auditMatch() });
 
     await handleMemberUpdate(
       fakeMember(guild, { timeout: Date.now() - 60_000 }),
       fakeMember(guild),
-      deps(),
+      deps({ audit }),
     );
 
     const embed = send.mock.calls[0]?.[2];
     expect(send).toHaveBeenCalledTimes(1);
     expect(field(embed, 'Timeout')?.value).toBe('Expired');
+    expect(audit).not.toHaveBeenCalled();
   });
 
   it('should log server avatar change', async () => {
@@ -264,6 +296,78 @@ describe('member update', () => {
       fakeMember(guild, { timeout: Date.now() + 60_000 }),
       deps(),
     );
+
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('should log timeout actor and reason', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const until = Date.now() + 3_600_000;
+    const audit = auditFor({ timeout: auditMatch({ executorName: 'mod', reason: 'spam' }) });
+
+    await handleMemberUpdate(
+      fakeMember(guild),
+      fakeMember(guild, { timeout: until }),
+      deps({ audit }),
+    );
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(field(send.mock.calls[0]?.[2], 'Timeout')?.value).toBe(
+      `Until <t:${Math.floor(until / 1000)}:F>\nBy <@mod-1> (mod)\nReason: spam`,
+    );
+    expect(audit).toHaveBeenCalledWith(guild, 'timeout', userId, expect.any(Number), {
+      fresh: true,
+      timeoutState: 'applied',
+    });
+  });
+
+  it('should log boost start', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+
+    await handleMemberUpdate(fakeMember(guild), fakeMember(guild, { boost: Date.now() }), deps());
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(field(send.mock.calls[0]?.[2], 'Boost')?.value).toBe('Started');
+  });
+
+  it('should log boost end', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+
+    await handleMemberUpdate(fakeMember(guild, { boost: Date.now() }), fakeMember(guild), deps());
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(field(send.mock.calls[0]?.[2], 'Boost')?.value).toBe('Ended');
+  });
+
+  it('should log completed screening', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+
+    await handleMemberUpdate(fakeMember(guild, { pending: true }), fakeMember(guild), deps());
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(field(send.mock.calls[0]?.[2], 'Screening')?.value).toBe('Completed');
+  });
+
+  it('should skip boost when boosts off', async () => {
+    settings.setChannel(guildId, channelId);
+    settings.setCategory(guildId, 'boosts', false);
+    seed();
+
+    await handleMemberUpdate(fakeMember(guild), fakeMember(guild, { boost: Date.now() }), deps());
+
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('should skip screening when joins off', async () => {
+    settings.setChannel(guildId, channelId);
+    settings.setCategory(guildId, 'joins', false);
+    seed();
+
+    await handleMemberUpdate(fakeMember(guild, { pending: true }), fakeMember(guild), deps());
 
     expect(send).not.toHaveBeenCalled();
   });

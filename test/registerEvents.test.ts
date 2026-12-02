@@ -27,10 +27,12 @@ describe('registerEvents', () => {
 
     registerEvents(client, db, logger, 5000);
 
-    expect(on).toHaveBeenCalledTimes(5);
+    expect(on).toHaveBeenCalledTimes(7);
     expect(once).toHaveBeenCalledTimes(1);
     expect(on).toHaveBeenCalledWith(Events.GuildMemberAdd, expect.any(Function));
     expect(on).toHaveBeenCalledWith(Events.GuildMemberRemove, expect.any(Function));
+    expect(on).toHaveBeenCalledWith(Events.GuildBanAdd, expect.any(Function));
+    expect(on).toHaveBeenCalledWith(Events.GuildBanRemove, expect.any(Function));
     expect(on).toHaveBeenCalledWith(Events.GuildMemberUpdate, expect.any(Function));
     expect(on).toHaveBeenCalledWith(Events.UserUpdate, expect.any(Function));
     expect(on).toHaveBeenCalledWith(Events.InteractionCreate, expect.any(Function));

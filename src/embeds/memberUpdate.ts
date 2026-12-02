@@ -1,5 +1,5 @@
 import { EmbedBuilder } from 'discord.js';
-import type { NameChange, RoleChange, TimeoutChange } from '../lib/diff.js';
+import type { BoostChange, NameChange, RoleChange, TimeoutChange } from '../lib/diff.js';
 import { escapeName, roleList, timestamp, truncate } from '../lib/format.js';
 
 export type MemberUpdateView = {
@@ -12,6 +12,10 @@ export type MemberUpdateView = {
   serverAvatar?: { before: string | null; after: string | null };
   roles?: RoleChange;
   timeout?: TimeoutChange;
+  boost?: BoostChange;
+  screening?: boolean;
+  timeoutActor?: { id: string; name: string } | null;
+  timeoutReason?: string | null;
 };
 
 const MAX_FIELD = 1024;
@@ -55,12 +59,30 @@ function rolesValue(change: RoleChange): string {
   return parts.length === 0 ? 'None' : parts.join('\n');
 }
 
-function timeoutValue(change: TimeoutChange): string {
+function timeoutValue(
+  change: TimeoutChange,
+  actor: MemberUpdateView['timeoutActor'],
+  reason: MemberUpdateView['timeoutReason'],
+): string {
+  let value: string;
+
   if (change.state === 'applied') {
-    return change.until === null ? 'Applied' : `Until ${timestamp(change.until, 'F')}`;
+    value = change.until === null ? 'Applied' : `Until ${timestamp(change.until, 'F')}`;
+  } else {
+    value = change.state === 'removed' ? 'Removed' : 'Expired';
   }
 
-  return change.state === 'removed' ? 'Removed' : 'Expired';
+  const lines = [value];
+
+  if (actor) {
+    const name = actor.name === '' ? '' : ` (${escapeName(actor.name)})`;
+    lines.push(`By <@${actor.id}>${name}`);
+  }
+  if (reason) {
+    lines.push(`Reason: ${escapeName(reason)}`);
+  }
+
+  return lines.join('\n');
 }
 
 export function buildMemberUpdate(view: MemberUpdateView): EmbedBuilder {
@@ -79,7 +101,16 @@ export function buildMemberUpdate(view: MemberUpdateView): EmbedBuilder {
     fields.push({ name: 'Roles', value: rolesValue(view.roles) });
   }
   if (view.timeout) {
-    fields.push({ name: 'Timeout', value: timeoutValue(view.timeout) });
+    fields.push({
+      name: 'Timeout',
+      value: timeoutValue(view.timeout, view.timeoutActor, view.timeoutReason),
+    });
+  }
+  if (view.boost) {
+    fields.push({ name: 'Boost', value: view.boost.state === 'started' ? 'Started' : 'Ended' });
+  }
+  if (view.screening) {
+    fields.push({ name: 'Screening', value: 'Completed' });
   }
 
   return new EmbedBuilder()

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { diffName, diffProfile, diffRoles, diffTimeout } from '../src/lib/diff.js';
+import {
+  diffBoost,
+  diffName,
+  diffProfile,
+  diffRoles,
+  diffScreening,
+  diffTimeout,
+} from '../src/lib/diff.js';
 
 const now = new Date('2025-01-02T03:04:05.000Z');
 const minute = 60_000;
@@ -77,6 +84,37 @@ describe('diffTimeout', () => {
 
   it('should mark a timeout ending now as expired', () => {
     expect(diffTimeout(now.getTime(), null, now)).toEqual({ state: 'expired', until: null });
+  });
+});
+
+describe('diffBoost', () => {
+  it('should return null when unchanged', () => {
+    expect(diffBoost(null, null)).toBeNull();
+    expect(diffBoost(now.getTime(), now.getTime())).toBeNull();
+  });
+
+  it('should mark a new boost as started', () => {
+    expect(diffBoost(null, now.getTime())).toEqual({ state: 'started' });
+  });
+
+  it('should mark a cleared boost as ended', () => {
+    expect(diffBoost(now.getTime(), null)).toEqual({ state: 'ended' });
+  });
+
+  it('should return null for a changed boost date', () => {
+    expect(diffBoost(now.getTime(), now.getTime() + minute)).toBeNull();
+  });
+});
+
+describe('diffScreening', () => {
+  it('should mark completed screening', () => {
+    expect(diffScreening(true, false)).toBe(true);
+  });
+
+  it('should return null otherwise', () => {
+    expect(diffScreening(true, true)).toBeNull();
+    expect(diffScreening(false, false)).toBeNull();
+    expect(diffScreening(false, true)).toBeNull();
   });
 });
 

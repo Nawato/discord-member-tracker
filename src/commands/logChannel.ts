@@ -57,12 +57,23 @@ async function setChannel(
   const channel = 'permissionsFor' in selected ? selected : await guild.channels.fetch(selected.id);
   const everyone = channel?.permissionsFor(guild.roles.everyone);
   const isPublic = everyone?.has(PermissionFlagsBits.ViewChannel) ?? true;
+  const canViewAudit = guild.members.me?.permissions.has(PermissionFlagsBits.ViewAuditLog) ?? false;
   deps.settings.setChannel(guild.id, selected.id);
 
-  const warning = isPublic
-    ? ' Warning: @everyone can view this channel (or its permissions could not be read); member data will be visible.'
-    : '';
-  await interaction.editReply(`Log channel set to <#${selected.id}>.${warning}`);
+  const warnings: string[] = [];
+  if (isPublic) {
+    warnings.push(
+      'Warning: @everyone can view this channel (or its permissions could not be read); member data will be visible.',
+    );
+  }
+  if (!canViewAudit) {
+    warnings.push(
+      'Warning: the bot lacks View Audit Log; kick/ban/timeout attribution will be limited until the permission is granted.',
+    );
+  }
+
+  const suffix = warnings.length > 0 ? ` ${warnings.join(' ')}` : '';
+  await interaction.editReply(`Log channel set to <#${selected.id}>.${suffix}`);
 }
 
 async function disableChannel(
