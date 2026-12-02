@@ -1,0 +1,39 @@
+[Unit]
+Description=Discord Member Tracker
+Documentation=file:/opt/discord-member-tracker/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=discordbot
+Group=discordbot
+WorkingDirectory=/opt/discord-member-tracker
+EnvironmentFile=/etc/discord-member-tracker/env
+Environment=NODE_ENV=production
+Environment=DATABASE_PATH=/var/lib/discord-member-tracker/tracker.db
+ExecStart=/usr/bin/node /opt/discord-member-tracker/dist/index.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+StateDirectory=discord-member-tracker
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=yes
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/discord-member-tracker
+
+[Install]
+WantedBy=multi-user.target
