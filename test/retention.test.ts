@@ -164,6 +164,25 @@ describe('retention', () => {
     expect(members.get('guild-1', 'placeholder')).toBeUndefined();
   });
 
+  it('should retain profile-null members with joinedAt', () => {
+    settings.setRetention('guild-1', 30);
+    members.upsert({
+      guildId: 'guild-1',
+      userId: 'quiet',
+      joinedAt: daysAgo(60),
+      leftAt: null,
+      username: null,
+      globalName: null,
+      displayName: null,
+      avatarUrl: null,
+      isBot: false,
+      lastSeenAt: daysAgo(31),
+    });
+
+    expect(purgeExpired(settings, events, members, undefined, now)).toBe(0);
+    expect(members.get('guild-1', 'quiet')).toBeDefined();
+  });
+
   it('should retain active members with profile', () => {
     settings.setRetention('guild-1', 30);
     members.upsert({

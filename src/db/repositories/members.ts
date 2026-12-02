@@ -87,7 +87,6 @@ export function createMembersRepo(db: DatabaseSync): MemberRepo {
   const updateProfile = db.prepare(`
     UPDATE members
     SET
-      left_at = NULL,
       username = ?,
       global_name = ?,
       display_name = ?,
@@ -131,6 +130,7 @@ export function createMembersRepo(db: DatabaseSync): MemberRepo {
   const purgePlaceholders = db.prepare(`
     DELETE FROM members
     WHERE guild_id = ?
+      AND joined_at IS NULL
       AND left_at IS NULL
       AND username IS NULL
       AND global_name IS NULL

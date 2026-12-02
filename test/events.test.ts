@@ -189,15 +189,21 @@ describe('events', () => {
     expect(repo.count('guild-2', base.userId)).toBe(1);
   });
 
-  it('should purge events by actor', () => {
+  it('should scrub actor references and keep events', () => {
     addEvent({ type: 'ban', actorId: 'mod-1' });
     addEvent({ userId: 'user-2', type: 'ban', actorId: 'mod-1' });
     addEvent({ userId: 'user-2', type: 'kick', actorId: 'mod-2' });
     addEvent({ guildId: 'guild-2', userId: 'user-2', type: 'ban', actorId: 'mod-1' });
 
-    expect(repo.purgeActor(base.guildId, 'mod-1')).toBe(2);
-    expect(repo.count(base.guildId, base.userId)).toBe(0);
-    expect(repo.count(base.guildId, 'user-2')).toBe(1);
+    expect(repo.scrubActor(base.guildId, 'mod-1')).toBe(2);
+    expect(repo.count(base.guildId, base.userId)).toBe(1);
+    expect(repo.count(base.guildId, 'user-2')).toBe(2);
     expect(repo.count('guild-2', 'user-2')).toBe(1);
+
+    expect(repo.list(base.guildId, base.userId, 10, 0)[0]?.actorId).toBeNull();
+    const other = repo.list(base.guildId, 'user-2', 10, 0);
+    expect(other.find((event) => event.type === 'ban')?.actorId).toBeNull();
+    expect(other.find((event) => event.type === 'kick')?.actorId).toBe('mod-2');
+    expect(repo.list('guild-2', 'user-2', 10, 0)[0]?.actorId).toBe('mod-1');
   });
 });

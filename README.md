@@ -29,9 +29,12 @@ Events older than `/settings retention days:<0-365>` are purged on startup and
 every 24 hours; `0` keeps them forever. A departed member is purged only once
 `left_at` is older than the cutoff and all of their events are older than the
 cutoff, and the purge then deletes any remaining events through the database
-cascade. Synthetic placeholder rows with no profile and an expired
-`last_seen_at` are also purged when their events are expired. Active and
-populated snapshots are retained. Retention defaults to 90 days.
+cascade. Synthetic placeholder rows with no join time, no leave time, no
+profile, and an expired `last_seen_at` are also purged when their events are
+expired. Profile updates do not clear `left_at`; only a join or rejoin does.
+Active and populated snapshots are retained. `/member forget` deletes the
+member's own events and snapshot and anonymizes their moderator references in
+other members' history. Retention defaults to 90 days.
 
 Phase 7 adds GitHub Actions CI and deployment assets: a multi-stage Docker
 image and a hardened systemd unit. CI runs typecheck, lint, tests, and the
@@ -120,17 +123,17 @@ attribution, or lacks Manage Guild.
 | `/settings retention days:<0-365>`                                                                        | Set snapshot/event retention; `0` = forever     |
 | `/member info user:<@user>`                                                                               | Show live member data with stored fallback.     |
 | `/member history user:<@user> page:<integer>`                                                             | Show recent events, 10 per page.                |
-| `/member forget user:<@user>`                                                                             | Erase data, history, and actor references.      |
+| `/member forget user:<@user>`                                                                             | Erase data and anonymize moderator references.  |
 
 Retention defaults to 90 days. `/member info` shows live guild data and falls
 back to the stored snapshot when no live member is available; stored tenure is
 a fallback only. `/member history` shows the event type, actor, reason or
 timeout reason, changed categories or labels, avatar changes, and role counts.
-`/member forget` permanently deletes that member's snapshot and event history
-for the server and deletes events in other members' histories where that user
-was the actor. It does not write a tombstone: a backup taken before the erase
-still contains the data until local retention prunes it or the offsite copy is
-deleted.
+`/member forget` permanently deletes that member's snapshot and own event
+history for the server and clears that user's ID from the actor field of events
+in other members' histories, preserving those events with an unknown moderator.
+It does not write a tombstone: a backup taken before the erase still contains
+the data until local retention prunes it or the offsite copy is deleted.
 
 ## Startup
 
@@ -178,21 +181,23 @@ Retention defaults to 90 days per guild. Events older than the setting are
 purged on startup and every 24 hours. A departed member is purged only once
 `left_at` is older than the cutoff and all of their events are older than the
 cutoff; the snapshot and any remaining events are then deleted through the
-database cascade. Synthetic placeholder rows with no profile and an expired
-`last_seen_at` are also purged when their events are expired. Active members
-and populated snapshots are retained, including rows without `left_at`, so
-remove them with `/member forget user:<@user>` or a manual SQLite cleanup.
-`/settings retention days:0` keeps all data forever. `/member info` uses live
-guild data and falls back to the stored snapshot; stored tenure is a fallback
-only. `/member forget user:<@user>` immediately erases that member's snapshot
-and event history for the server, deletes events in other members' histories
-where the erased user was the actor, and leaves no tombstone. `/settings view`
-shows the current retention setting. Backups copy the full SQLite database, so
-they contain snapshot, event, and settings data; backups are written owner-only,
-pruned locally after seven days unless copied offsite, and offsite copies need
-the same access controls and deletion schedule as the live database. A backup
-taken before a `/member forget` still contains the member's data and moderation
-actions until it is pruned or deleted offsite.
+database cascade. Synthetic placeholder rows with no join time, no leave time,
+no profile, and an expired `last_seen_at` are also purged when their events are
+expired. Profile updates do not clear `left_at`; only a join or rejoin does.
+Active members and populated snapshots are retained, including rows without
+`left_at`, so remove them with `/member forget user:<@user>` or a manual SQLite
+cleanup. `/settings retention days:0` keeps all data forever. `/member info`
+uses live guild data and falls back to the stored snapshot; stored tenure is a
+fallback only. `/member forget user:<@user>` immediately erases that member's
+snapshot and own event history for the server, clears that user's ID from the
+actor field of events in other members' histories without deleting those
+events, and leaves no tombstone. `/settings view` shows the current retention
+setting. Backups copy the full SQLite database, so they contain snapshot,
+event, and settings data; backups are written owner-only, pruned locally after
+seven days unless copied offsite, and offsite copies need the same access
+controls and deletion schedule as the live database. A backup taken before a
+`/member forget` still contains the member's data and moderation actions until
+it is pruned or deleted offsite.
 
 ## Production
 

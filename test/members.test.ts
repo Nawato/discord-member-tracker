@@ -135,14 +135,14 @@ describe('members', () => {
     });
   });
 
-  it('should clear stale leftAt on profile update', () => {
+  it('should preserve leftAt on profile update', () => {
     repo.upsert(buildMember({ leftAt: '2026-01-02T00:00:00.000Z', isBot: true }));
 
     repo.updateProfile(base.guildId, base.userId, buildProfile());
 
     const member = repo.get(base.guildId, base.userId);
     expect(member?.joinedAt).toBe(base.joinedAt);
-    expect(member?.leftAt).toBeNull();
+    expect(member?.leftAt).toBe('2026-01-02T00:00:00.000Z');
     expect(member?.isBot).toBe(true);
   });
 
@@ -343,6 +343,25 @@ describe('members', () => {
     const cutoff = '2026-02-01T00:00:00.000Z';
     expect(repo.purgePlaceholders?.(base.guildId, cutoff)).toBe(0);
     expect(repo.get(base.guildId, 'placeholder')).toBeDefined();
+  });
+
+  it('should retain profile-null members with joinedAt', () => {
+    const cutoff = '2026-02-01T00:00:00.000Z';
+    repo.upsert(
+      buildMember({
+        userId: 'quiet',
+        joinedAt: '2026-01-01T00:00:00.000Z',
+        leftAt: null,
+        username: null,
+        globalName: null,
+        displayName: null,
+        avatarUrl: null,
+        lastSeenAt: '2026-01-01T00:00:00.000Z',
+      }),
+    );
+
+    expect(repo.purgePlaceholders?.(base.guildId, cutoff)).toBe(0);
+    expect(repo.get(base.guildId, 'quiet')).toBeDefined();
   });
 
   it('should retain active members with profile', () => {

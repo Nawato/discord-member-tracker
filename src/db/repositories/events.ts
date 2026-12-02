@@ -18,7 +18,7 @@ export type EventRepo = {
   count(guildId: string, userId: string): number;
   purgeBefore(guildId: string, cutoff: string): number;
   purgeUser(guildId: string, userId: string): void;
-  purgeActor(guildId: string, userId: string): number;
+  scrubActor(guildId: string, userId: string): number;
 };
 
 type EventRow = {
@@ -87,8 +87,9 @@ export function createEventRepo(db: DatabaseSync): EventRepo {
     DELETE FROM member_events
     WHERE guild_id = ? AND user_id = ?
   `);
-  const deleteActor = db.prepare(`
-    DELETE FROM member_events
+  const clearActor = db.prepare(`
+    UPDATE member_events
+    SET actor_id = NULL
     WHERE guild_id = ? AND actor_id = ?
   `);
 
@@ -117,8 +118,8 @@ export function createEventRepo(db: DatabaseSync): EventRepo {
     purgeUser(guildId, userId) {
       deleteUser.run(guildId, userId);
     },
-    purgeActor(guildId, userId) {
-      return Number(deleteActor.run(guildId, userId).changes);
+    scrubActor(guildId, userId) {
+      return Number(clearActor.run(guildId, userId).changes);
     },
   };
 }

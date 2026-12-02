@@ -116,7 +116,7 @@ function fakeEvents(): EventRepo {
     count: vi.fn(() => 0),
     purgeBefore: vi.fn(() => 0),
     purgeUser: vi.fn(),
-    purgeActor: vi.fn(() => 0),
+    scrubActor: vi.fn(() => 0),
   };
 }
 

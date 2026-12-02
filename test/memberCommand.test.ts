@@ -195,12 +195,12 @@ describe('member command', () => {
     }
   }
 
-  it('should describe actor erasure', () => {
+  it('should describe actor anonymization', () => {
     const json = memberData.toJSON();
     const forget = json.options?.find((option) => option.name === 'forget');
 
     expect(forget?.description).toBe(
-      "Erase stored data, history, and actor references from other members' history.",
+      "Erase stored data and anonymize moderator references in other members' history.",
     );
   });
 
@@ -472,7 +472,7 @@ describe('member command', () => {
     expect(replies).toEqual([{ content: 'Member data erased.', flags: MessageFlags.Ephemeral }]);
   });
 
-  it('should erase actor events', async () => {
+  it('should anonymize actor references', async () => {
     storeMember();
     members.ensure(guildId, 'user-2');
     events.add({
@@ -498,8 +498,14 @@ describe('member command', () => {
 
     await runCommand(interaction, deps());
 
-    expect(events.count(guildId, 'user-2')).toBe(1);
-    expect(events.list(guildId, 'user-2', 10, 0)[0]?.type).toBe('join');
+    expect(events.count(guildId, 'user-2')).toBe(2);
+    const rows = events.list(guildId, 'user-2', 10, 0);
+    expect(rows.map((event) => event.type)).toEqual(['ban', 'join']);
+    expect(rows.find((event) => event.type === 'ban')).toMatchObject({
+      actorId: null,
+      details: { reason: 'spam' },
+    });
+    expect(rows.find((event) => event.type === 'join')?.actorId).toBeNull();
     expect(replies).toEqual([{ content: 'Member data erased.', flags: MessageFlags.Ephemeral }]);
   });
 });

@@ -48,7 +48,9 @@ builder.addSubcommand((subcommand) =>
 builder.addSubcommand((subcommand) =>
   subcommand
     .setName('forget')
-    .setDescription("Erase stored data, history, and actor references from other members' history.")
+    .setDescription(
+      "Erase stored data and anonymize moderator references in other members' history.",
+    )
     .addUserOption((option) =>
       option.setName('user').setDescription('Member whose data to erase.').setRequired(true),
     ),
@@ -293,7 +295,7 @@ async function forget(
 ): Promise<void> {
   const user = interaction.options.getUser('user', true);
   deps.events.purgeUser(guild.id, user.id);
-  deps.events.purgeActor(guild.id, user.id);
+  deps.events.scrubActor(guild.id, user.id);
   deps.members.delete(guild.id, user.id);
   await reply(interaction, 'Member data erased.');
 }
