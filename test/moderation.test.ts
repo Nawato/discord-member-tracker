@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { EmbedBuilder, type Guild, type GuildBan } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { createEventRepo, type EventRepo } from '../src/db/repositories/events.js';
 import { createMembersRepo, type MemberRepo } from '../src/db/repositories/members.js';
 import { createSettingsRepo, type SettingsRepo } from '../src/db/repositories/settings.js';
 import type { TrackerDeps } from '../src/events/join.js';
@@ -59,6 +60,7 @@ describe('moderation', () => {
   let db: DatabaseSync;
   let settings: SettingsRepo;
   let members: MemberRepo;
+  let events: EventRepo;
   let send: Mock<TrackerDeps['send']>;
   let error: ReturnType<typeof vi.fn>;
   let logger: Logger;
@@ -69,6 +71,7 @@ describe('moderation', () => {
     db = openTestDb();
     settings = createSettingsRepo(db);
     members = createMembersRepo(db);
+    events = createEventRepo(db);
     send = vi.fn<TrackerDeps['send']>();
     error = vi.fn();
     logger = { error } as unknown as Logger;
@@ -83,6 +86,87 @@ describe('moderation', () => {
   function deps(overrides: Partial<TrackerDeps> = {}): TrackerDeps {
     return { settings, members, send, logger, recentBans, ...overrides };
   }
+
+  function seed(): void {
+    members.upsert({
+      guildId,
+      userId,
+      joinedAt: occurredAt.toISOString(),
+      leftAt: null,
+      username: 'bad_user',
+      globalName: null,
+      displayName: 'Bad User',
+      avatarUrl,
+      isBot: false,
+      lastSeenAt: occurredAt.toISOString(),
+    });
+  }
+
+  it('should record untracked ban without channel', async () => {
+    const audit = auditFor({ ban: auditMatch({ reason: 'raid' }) });
+
+    await handleBan(fakeBan(guild, 'fallback'), deps({ events, audit }));
+
+    expect(send).not.toHaveBeenCalled();
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'ban',
+        occurredAt: occurredAt.toISOString(),
+        actorId: 'mod-1',
+        details: { reason: 'raid' },
+      },
+    ]);
+    expect(recentBans.get(banKey(guildId, userId))).toEqual(expect.any(Number));
+  });
+
+  it('should record ban event', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const audit = auditFor({ ban: auditMatch({ reason: 'raid' }) });
+
+    await handleBan(fakeBan(guild, 'fallback'), deps({ events, audit }));
+
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'ban',
+        actorId: 'mod-1',
+        details: { reason: 'raid' },
+      },
+    ]);
+  });
+
+  it('should record unban event', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const audit = auditFor({ unban: auditMatch({ reason: 'appeal' }) });
+
+    await handleUnban(fakeBan(guild), deps({ events, audit }));
+
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'unban',
+        occurredAt: occurredAt.toISOString(),
+        actorId: 'mod-1',
+        details: { reason: 'appeal' },
+      },
+    ]);
+  });
+
+  it('should record untracked unban without channel', async () => {
+    const audit = auditFor({ unban: auditMatch({ reason: 'appeal' }) });
+
+    await handleUnban(fakeBan(guild, 'original ban'), deps({ events, audit }));
+
+    expect(send).not.toHaveBeenCalled();
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'unban',
+        occurredAt: occurredAt.toISOString(),
+        actorId: 'mod-1',
+        details: { reason: 'appeal' },
+      },
+    ]);
+  });
 
   it('should log ban with moderator and reason', async () => {
     settings.setChannel(guildId, channelId);
@@ -191,14 +275,11 @@ describe('moderation', () => {
     expect(recentBans.size).toBe(0);
   });
 
-  it('should skip ban without channel', async () => {
-    const audit = auditFor({ ban: auditMatch() });
-
-    await handleBan(fakeBan(guild), deps({ audit }));
+  it('should mark recent ban without channel', async () => {
+    await handleBan(fakeBan(guild), deps());
 
     expect(send).not.toHaveBeenCalled();
-    expect(audit).not.toHaveBeenCalled();
-    expect(recentBans.size).toBe(0);
+    expect(recentBans.get(banKey(guildId, userId))).toEqual(expect.any(Number));
   });
 
   it('should skip unban when moderation off', async () => {

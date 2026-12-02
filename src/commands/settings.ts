@@ -74,11 +74,28 @@ builder.addSubcommand((subcommand) =>
       option.setName('enabled').setDescription('Whether logging is enabled.').setRequired(true),
     ),
 );
+builder.addSubcommand((subcommand) =>
+  subcommand
+    .setName('retention')
+    .setDescription('Set how long to keep member snapshots and events.')
+    .addIntegerOption((option) =>
+      option
+        .setName('days')
+        .setDescription('Days to keep member data; 0 keeps it forever.')
+        .setMinValue(0)
+        .setMaxValue(365)
+        .setRequired(true),
+    ),
+);
 
 export const data: SlashCommandBuilder = builder;
 
 function label(value: boolean): string {
   return value ? 'Enabled' : 'Disabled';
+}
+
+function retentionLabel(days: number): string {
+  return days <= 0 ? 'Keep forever' : `${days} days`;
 }
 
 function buildView(settings: GuildSettings): EmbedBuilder {
@@ -93,6 +110,7 @@ function buildView(settings: GuildSettings): EmbedBuilder {
       },
       { name: 'Enabled', value: label(settings.enabled), inline: true },
       { name: 'Bots', value: label(settings.logBots), inline: true },
+      { name: 'Retention', value: retentionLabel(settings.retentionDays), inline: true },
       ...categories.map((category) => ({
         name: categoryLabels[category],
         value: label(settings[categoryFields[category]]),
@@ -150,6 +168,17 @@ export async function run(
       const enabled = interaction.options.getBoolean('enabled', true);
       deps.settings.setEnabled(guild.id, enabled);
       await reply(interaction, `Logging ${enabled ? 'enabled' : 'disabled'}.`);
+      break;
+    }
+    case 'retention': {
+      const days = interaction.options.getInteger('days', true);
+      deps.settings.setRetention(guild.id, days);
+      await reply(
+        interaction,
+        days === 0
+          ? 'Retention set to keep member data forever.'
+          : `Retention set to ${days} days.`,
+      );
       break;
     }
   }

@@ -10,6 +10,8 @@ import {
 } from 'discord.js';
 import { describe, expect, it, type Mock, vi } from 'vitest';
 import { type Command, type CommandDeps, commands, runCommand } from '../src/commands/index.js';
+import type { EventRepo } from '../src/db/repositories/events.js';
+import type { MemberRepo } from '../src/db/repositories/members.js';
 import type { Category, GuildSettings, SettingsRepo } from '../src/db/repositories/settings.js';
 import { handleInteraction } from '../src/events/interactionCreate.js';
 import type { Logger } from '../src/lib/logger.js';
@@ -93,12 +95,36 @@ function fakeSettings(overrides: Partial<GuildSettings> = {}): FakeSettings {
 
 function fakeLogger(): { logger: Logger; error: Mock } {
   const error = vi.fn();
-  return { logger: { error } as unknown as Logger, error };
+  return { logger: { error, info: vi.fn() } as unknown as Logger, error };
+}
+
+function fakeMembers(): MemberRepo {
+  return {
+    upsert: vi.fn(),
+    updateProfile: vi.fn(),
+    ensure: vi.fn(),
+    delete: vi.fn(),
+    purgeLeftBefore: vi.fn(() => 0),
+    get: vi.fn(() => undefined),
+  };
+}
+
+function fakeEvents(): EventRepo {
+  return {
+    add: vi.fn(),
+    list: vi.fn(() => []),
+    count: vi.fn(() => 0),
+    purgeBefore: vi.fn(() => 0),
+    purgeUser: vi.fn(),
+    purgeActor: vi.fn(() => 0),
+  };
 }
 
 function buildDeps(overrides: Partial<CommandDeps> = {}): CommandDeps {
   return {
     settings: fakeSettings().repo,
+    members: fakeMembers(),
+    events: fakeEvents(),
     logger: fakeLogger().logger,
     checkChannel: vi.fn<CommandDeps['checkChannel']>().mockResolvedValue({ ok: true }),
     send: vi.fn<CommandDeps['send']>().mockResolvedValue(undefined),
@@ -156,7 +182,9 @@ type InteractionInput = {
   guild?: Guild | null;
   strings?: Record<string, string>;
   booleans?: Record<string, boolean>;
+  integers?: Record<string, number>;
   channels?: Record<string, FakeChannel>;
+  users?: Record<string, { id: string }>;
   permissions?: readonly bigint[] | null;
   command?: boolean;
   replied?: boolean;
@@ -190,7 +218,9 @@ function fakeInteraction(input: InteractionInput = {}) {
       getSubcommand: () => input.subcommand,
       getString: (name: string) => input.strings?.[name] ?? null,
       getBoolean: (name: string) => input.booleans?.[name] ?? null,
+      getInteger: (name: string) => input.integers?.[name] ?? null,
       getChannel: (name: string) => input.channels?.[name] ?? null,
+      getUser: (name: string) => input.users?.[name] ?? null,
     },
     reply: vi.fn(async (payload: ReplyPayload) => {
       replies.push(payload);
@@ -228,7 +258,7 @@ function fieldValue(replies: ReplyPayload[], name: string): string | undefined {
 
 describe('commands', () => {
   it('should define names', () => {
-    expect(commands.map((entry) => entry.data.name)).toEqual(['logchannel', 'settings']);
+    expect(commands.map((entry) => entry.data.name)).toEqual(['logchannel', 'settings', 'member']);
   });
 
   it('should define logchannel subcommands', () => {
@@ -258,7 +288,89 @@ describe('commands', () => {
       'toggle',
       'bots',
       'enabled',
+      'retention',
     ]);
+  });
+
+  it('should bound retention days', () => {
+    const json = command('settings').data.toJSON();
+    const retention = json.options?.find((option) => option.name === 'retention');
+    if (!retention || retention.type !== ApplicationCommandOptionType.Subcommand) {
+      throw new Error('Missing retention subcommand');
+    }
+
+    const days = retention.options?.find((option) => option.name === 'days');
+    if (!days || days.type !== ApplicationCommandOptionType.Integer) {
+      throw new Error('Missing days option');
+    }
+
+    expect(days.min_value).toBe(0);
+    expect(days.max_value).toBe(365);
+    expect(days.required).toBe(true);
+  });
+
+  it('should define member subcommands', () => {
+    const json = command('member').data.toJSON();
+    expect(json.options?.map((option) => option.name)).toEqual(['info', 'history', 'forget']);
+  });
+
+  it('should define member options', () => {
+    const json = command('member').data.toJSON();
+    const info = json.options?.find((option) => option.name === 'info');
+    if (!info || info.type !== ApplicationCommandOptionType.Subcommand) {
+      throw new Error('Missing info subcommand');
+    }
+
+    const infoUser = info.options?.find((option) => option.name === 'user');
+    if (!infoUser || infoUser.type !== ApplicationCommandOptionType.User) {
+      throw new Error('Missing info user option');
+    }
+    expect(infoUser.required).toBe(true);
+
+    const history = json.options?.find((option) => option.name === 'history');
+    if (!history || history.type !== ApplicationCommandOptionType.Subcommand) {
+      throw new Error('Missing history subcommand');
+    }
+
+    const historyUser = history.options?.find((option) => option.name === 'user');
+    if (!historyUser || historyUser.type !== ApplicationCommandOptionType.User) {
+      throw new Error('Missing history user option');
+    }
+    expect(historyUser.required).toBe(true);
+
+    const page = history.options?.find((option) => option.name === 'page');
+    if (!page || page.type !== ApplicationCommandOptionType.Integer) {
+      throw new Error('Missing page option');
+    }
+    expect(page.min_value).toBe(1);
+    expect(page.required).toBe(false);
+
+    const forget = json.options?.find((option) => option.name === 'forget');
+    if (!forget || forget.type !== ApplicationCommandOptionType.Subcommand) {
+      throw new Error('Missing forget subcommand');
+    }
+
+    const forgetUser = forget.options?.find((option) => option.name === 'user');
+    if (!forgetUser || forgetUser.type !== ApplicationCommandOptionType.User) {
+      throw new Error('Missing forget user option');
+    }
+    expect(forgetUser.required).toBe(true);
+  });
+
+  it('should erase member data', async () => {
+    const members = fakeMembers();
+    const events = fakeEvents();
+    const { interaction, replies } = fakeInteraction({
+      commandName: 'member',
+      subcommand: 'forget',
+      users: { user: { id: 'user-1' } },
+    });
+
+    await runCommand(interaction, buildDeps({ members, events }));
+
+    expect(events.purgeUser).toHaveBeenCalledWith(guildId, 'user-1');
+    expect(members.delete).toHaveBeenCalledWith(guildId, 'user-1');
+    expect(replies).toEqual([{ content: 'Member data erased.', flags: MessageFlags.Ephemeral }]);
   });
 
   it('should define category choices', () => {
@@ -318,6 +430,7 @@ describe('commands', () => {
     const cases = [
       ['logchannel', 'disable'],
       ['settings', 'view'],
+      ['member', 'info'],
     ] as const;
 
     for (const [commandName, subcommand] of cases) {
@@ -423,6 +536,7 @@ describe('settings', () => {
       'Log channel',
       'Enabled',
       'Bots',
+      'Retention',
       'Joins',
       'Leaves',
       'Profile',
@@ -433,6 +547,7 @@ describe('settings', () => {
     ]);
     expect(fieldValue(replies, 'Log channel')).toBe(`<#${channelId}>`);
     expect(fieldValue(replies, 'Enabled')).toBe('Disabled');
+    expect(fieldValue(replies, 'Retention')).toBe('90 days');
     expect(fieldValue(replies, 'Joins')).toBe('Disabled');
     expect(fieldValue(replies, 'Leaves')).toBe('Enabled');
     expect(fieldValue(replies, 'Profile')).toBe('Disabled');
@@ -452,6 +567,18 @@ describe('settings', () => {
     await runCommand(interaction, buildDeps({ settings: settings.repo }));
 
     expect(fieldValue(replies, 'Log channel')).toBe('Not set');
+  });
+
+  it('should show forever retention', async () => {
+    const settings = fakeSettings({ retentionDays: 0 });
+    const { interaction, replies } = fakeInteraction({
+      commandName: 'settings',
+      subcommand: 'view',
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(fieldValue(replies, 'Retention')).toBe('Keep forever');
   });
 
   it('should toggle bots', async () => {
@@ -482,6 +609,38 @@ describe('settings', () => {
     expect(settings.setEnabled).toHaveBeenCalledWith(guildId, false);
     expect(replies[0]?.flags).toBe(MessageFlags.Ephemeral);
     expect(replies[0]?.content).toBe('Logging disabled.');
+  });
+
+  it('should set retention', async () => {
+    const settings = fakeSettings();
+    const { interaction, replies } = fakeInteraction({
+      commandName: 'settings',
+      subcommand: 'retention',
+      integers: { days: 30 },
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(settings.setRetention).toHaveBeenCalledWith(guildId, 30);
+    expect(replies).toEqual([
+      { content: 'Retention set to 30 days.', flags: MessageFlags.Ephemeral },
+    ]);
+  });
+
+  it('should keep data forever', async () => {
+    const settings = fakeSettings();
+    const { interaction, replies } = fakeInteraction({
+      commandName: 'settings',
+      subcommand: 'retention',
+      integers: { days: 0 },
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(settings.setRetention).toHaveBeenCalledWith(guildId, 0);
+    expect(replies).toEqual([
+      { content: 'Retention set to keep member data forever.', flags: MessageFlags.Ephemeral },
+    ]);
   });
 });
 

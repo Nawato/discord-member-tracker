@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { Collection, type EmbedBuilder, type Guild, type GuildMember, type Role } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { createEventRepo, type EventRepo } from '../src/db/repositories/events.js';
 import {
   createMembersRepo,
   type MemberRepo,
@@ -86,6 +87,7 @@ describe('leave', () => {
   let db: DatabaseSync;
   let settings: SettingsRepo;
   let members: MemberRepo;
+  let events: EventRepo;
   let send: Mock<TrackerDeps['send']>;
   let error: ReturnType<typeof vi.fn>;
   let logger: Logger;
@@ -95,6 +97,7 @@ describe('leave', () => {
     db = openTestDb();
     settings = createSettingsRepo(db);
     members = createMembersRepo(db);
+    events = createEventRepo(db);
     send = vi.fn<TrackerDeps['send']>();
     error = vi.fn();
     logger = { error } as unknown as Logger;
@@ -145,6 +148,48 @@ describe('leave', () => {
     expect(joinedField?.value).toBe(`<t:${Math.floor(storedJoinedAt.getTime() / 1000)}:F>`);
     expect(fields.find((entry) => entry.name === 'Time in server')).toBeDefined();
     expect(fields.find((entry) => entry.name === 'Roles')?.value).toBe('Moderator');
+  });
+
+  it('should record leave event without channel', async () => {
+    seed();
+
+    await handleLeave(fakeMember(guild), deps({ events }));
+
+    expect(send).not.toHaveBeenCalled();
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'leave',
+        actorId: null,
+        details: { roles: 1 },
+      },
+    ]);
+  });
+
+  it('should record kick event', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const leaveAudit = leaveAuditFor('kick', auditMatch({ reason: 'spam' }));
+
+    await handleLeave(fakeMember(guild), deps({ events, leaveAudit }));
+
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'kick',
+        occurredAt: '2026-01-01T00:00:00.000Z',
+        actorId: 'mod-1',
+        details: { reason: 'spam' },
+      },
+    ]);
+  });
+
+  it('should not record ban-triggered leave', async () => {
+    settings.setChannel(guildId, channelId);
+    seed();
+    const leaveAudit = leaveAuditFor('ban');
+
+    await handleLeave(fakeMember(guild), deps({ events, leaveAudit }));
+
+    expect(events.count(guildId, userId)).toBe(0);
   });
 
   it('should skip disabled guild', async () => {
@@ -241,14 +286,22 @@ describe('leave', () => {
     expect(members.get(guildId, userId)?.leftAt).toEqual(expect.any(String));
   });
 
-  it('should skip audit without channel', async () => {
+  it('should record kick without channel', async () => {
     seed();
-    const leaveAudit = leaveAuditFor('kick');
+    const leaveAudit = leaveAuditFor('kick', auditMatch({ reason: 'spam' }));
 
-    await handleLeave(fakeMember(guild), deps({ leaveAudit }));
+    await handleLeave(fakeMember(guild), deps({ events, leaveAudit }));
 
     expect(send).not.toHaveBeenCalled();
-    expect(leaveAudit).not.toHaveBeenCalled();
+    expect(leaveAudit).toHaveBeenCalledTimes(1);
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'kick',
+        occurredAt: '2026-01-01T00:00:00.000Z',
+        actorId: 'mod-1',
+        details: { reason: 'spam' },
+      },
+    ]);
     expect(members.get(guildId, userId)?.leftAt).toEqual(expect.any(String));
   });
 

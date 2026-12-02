@@ -5,6 +5,7 @@ import { buildModeration } from '../embeds/moderation.js';
 import { takeBan } from '../lib/recent.js';
 import type { TrackerDeps } from './join.js';
 import { auditModerator } from './moderation.js';
+import { record } from './record.js';
 
 export async function handleLeave(
   member: GuildMember | PartialGuildMember,
@@ -37,6 +38,12 @@ export async function handleLeave(
   deps.members.upsert(snapshot);
 
   const channelId = settings.logChannelId;
+  const roles =
+    settings.logLeaves && !member.partial
+      ? [...member.roles.cache.values()]
+          .filter((role) => role.id !== member.guild.id)
+          .map((role) => role.name)
+      : null;
 
   if (
     deps.recentBans &&
@@ -45,7 +52,8 @@ export async function handleLeave(
     return;
   }
 
-  if (!channelId || (snapshot.isBot && !settings.logBots)) {
+  const botSkipped = snapshot.isBot && !settings.logBots;
+  if (botSkipped) {
     return;
   }
 
@@ -62,6 +70,20 @@ export async function handleLeave(
     }
 
     if (leave) {
+      record(
+        deps,
+        snapshot.guildId,
+        snapshot.userId,
+        'kick',
+        { reason: leave.match.reason },
+        leave.match.executorId,
+        leave.match.createdAt,
+      );
+
+      if (!channelId) {
+        return;
+      }
+
       const embed = buildModeration({
         action: 'kick',
         userId: snapshot.userId,
@@ -89,11 +111,19 @@ export async function handleLeave(
     return;
   }
 
-  const roles = member.partial
-    ? null
-    : [...member.roles.cache.values()]
-        .filter((role) => role.id !== member.guild.id)
-        .map((role) => role.name);
+  record(
+    deps,
+    snapshot.guildId,
+    snapshot.userId,
+    'leave',
+    { roles: roles?.length ?? null },
+    undefined,
+    leftAt,
+  );
+
+  if (!channelId) {
+    return;
+  }
 
   const embed = buildLeave({
     userId: snapshot.userId,

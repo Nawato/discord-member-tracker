@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { type Client, Collection, Events, type Guild, type GuildMember } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createEventRepo } from '../src/db/repositories/events.js';
+import { createMembersRepo } from '../src/db/repositories/members.js';
 import { createSettingsRepo } from '../src/db/repositories/settings.js';
 import { registerEvents } from '../src/events/index.js';
 import type { Logger } from '../src/lib/logger.js';
@@ -63,11 +65,13 @@ describe('registerEvents', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     db.close();
   });
 
   it('should attach handlers', () => {
-    const logger = { error: vi.fn() } as unknown as Logger;
+    const logger = { error: vi.fn(), info: vi.fn() } as unknown as Logger;
 
     registerEvents(client, db, logger, 5000);
 
@@ -106,7 +110,7 @@ describe('registerEvents', () => {
       disabled.guild,
       included.guild,
     ]);
-    const logger = { error: vi.fn(), warn: vi.fn() } as unknown as Logger;
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as unknown as Logger;
 
     registerEvents(client, db, logger, 5000);
     handler(once, Events.ClientReady)();
@@ -121,7 +125,7 @@ describe('registerEvents', () => {
     const settings = createSettingsRepo(db);
     const { guild, invitesFetch } = fakeGuild('guild-1', { failFetch: true });
     settings.setChannel(guild.id, 'channel-1');
-    const logger = { error: vi.fn(), warn: vi.fn() } as unknown as Logger;
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as unknown as Logger;
 
     client = fakeClient(on, once, [guild]);
     registerEvents(client, db, logger, 5000);
@@ -134,5 +138,72 @@ describe('registerEvents', () => {
       ),
     );
     expect(invitesFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('should purge stored guilds on ready', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T00:00:00.000Z'));
+    const settings = createSettingsRepo(db);
+    const members = createMembersRepo(db);
+    const events = createEventRepo(db);
+    settings.setRetention('guild-departed', 30);
+    members.ensure('guild-departed', 'user-1');
+    events.add({
+      guildId: 'guild-departed',
+      userId: 'user-1',
+      type: 'join',
+      occurredAt: '2026-01-01T00:00:00.000Z',
+      actorId: null,
+      details: {},
+    });
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as unknown as Logger;
+
+    client = fakeClient(on, once);
+    registerEvents(client, db, logger, 5000);
+    handler(once, Events.ClientReady)();
+
+    expect(events.count('guild-departed', 'user-1')).toBe(0);
+    expect(logger.info).toHaveBeenCalledWith({ deleted: 1 }, 'Purged expired member data');
+  });
+
+  it('should skip zero purge log', () => {
+    const settings = createSettingsRepo(db);
+    settings.setRetention('guild-1', 30);
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as unknown as Logger;
+
+    client = fakeClient(on, once);
+    registerEvents(client, db, logger, 5000);
+    handler(once, Events.ClientReady)();
+
+    expect(logger.info).not.toHaveBeenCalled();
+  });
+
+  it('should log purge failure', () => {
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as unknown as Logger;
+
+    client = fakeClient(on, once);
+    registerEvents(client, db, logger, 5000);
+    db.exec('DROP TABLE guild_settings');
+    handler(once, Events.ClientReady)();
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      'Failed to purge expired member data',
+    );
+  });
+
+  it('should schedule a daily unref purge', () => {
+    const unref = vi.fn();
+    const interval = vi
+      .spyOn(globalThis, 'setInterval')
+      .mockReturnValue({ unref } as unknown as NodeJS.Timeout);
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as unknown as Logger;
+
+    client = fakeClient(on, once);
+    registerEvents(client, db, logger, 5000);
+    handler(once, Events.ClientReady)();
+
+    expect(interval).toHaveBeenCalledWith(expect.any(Function), 24 * 60 * 60 * 1000);
+    expect(unref).toHaveBeenCalledTimes(1);
   });
 });

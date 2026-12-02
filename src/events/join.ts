@@ -1,4 +1,5 @@
 import type { EmbedBuilder, Guild, GuildMember } from 'discord.js';
+import type { EventRepo } from '../db/repositories/events.js';
 import type { MemberRepo, MemberSnapshot } from '../db/repositories/members.js';
 import type { SettingsRepo } from '../db/repositories/settings.js';
 import { buildJoin } from '../embeds/join.js';
@@ -6,12 +7,14 @@ import type { findAudit, findLeaveAction } from '../lib/audit.js';
 import type { InviteInfo } from '../lib/invites.js';
 import type { Logger } from '../lib/logger.js';
 import { clearBan } from '../lib/recent.js';
+import { record } from './record.js';
 
 export type TrackerDeps = {
   settings: SettingsRepo;
   members: MemberRepo;
   send: (guild: Guild, channelId: string, embed: EmbedBuilder) => Promise<void>;
   logger: Logger;
+  events?: EventRepo;
   audit?: typeof findAudit;
   leaveAudit?: typeof findLeaveAction;
   recentBans?: Map<string, number>;
@@ -48,11 +51,17 @@ export async function handleJoin(member: GuildMember, deps: TrackerDeps): Promis
   };
   deps.members.upsert(snapshot);
 
-  const channelId = settings.logChannelId;
-  if (!channelId || !settings.logJoins) {
+  if (!settings.logJoins) {
     return;
   }
   if (snapshot.isBot && !settings.logBots) {
+    return;
+  }
+
+  record(deps, snapshot.guildId, snapshot.userId, 'join', {}, undefined, now);
+
+  const channelId = settings.logChannelId;
+  if (!channelId) {
     return;
   }
 

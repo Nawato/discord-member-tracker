@@ -2,6 +2,7 @@ import type { Client, User } from 'discord.js';
 import { buildProfile, type ProfileView } from '../embeds/profile.js';
 import { diffName, diffProfile } from '../lib/diff.js';
 import type { TrackerDeps } from './join.js';
+import { record } from './record.js';
 
 export async function handleUserUpdate(
   oldUser: User | null,
@@ -61,11 +62,28 @@ export async function handleUserUpdate(
       lastSeenAt: occurredAt.toISOString(),
     });
 
-    const channelId = settings.logChannelId;
-    if (!settings.logProfile || !channelId) {
+    if (!settings.logProfile) {
       continue;
     }
     if (newUser.bot && !settings.logBots) {
+      continue;
+    }
+
+    record(
+      deps,
+      guild.id,
+      userId,
+      'profile',
+      {
+        labels: changes.map((change) => change.label),
+        avatar: avatar !== null,
+      },
+      undefined,
+      occurredAt,
+    );
+
+    const channelId = settings.logChannelId;
+    if (!channelId) {
       continue;
     }
 

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { Collection, EmbedBuilder, type Guild, type GuildMember, type Role } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { createEventRepo, type EventRepo } from '../src/db/repositories/events.js';
 import {
   createMembersRepo,
   type MemberRepo,
@@ -103,6 +104,7 @@ describe('member update', () => {
   let db: DatabaseSync;
   let settings: SettingsRepo;
   let members: MemberRepo;
+  let events: EventRepo;
   let send: Mock<TrackerDeps['send']>;
   let error: ReturnType<typeof vi.fn>;
   let logger: Logger;
@@ -112,6 +114,7 @@ describe('member update', () => {
     db = openTestDb();
     settings = createSettingsRepo(db);
     members = createMembersRepo(db);
+    events = createEventRepo(db);
     send = vi.fn<TrackerDeps['send']>();
     error = vi.fn();
     logger = { error } as unknown as Logger;
@@ -175,6 +178,52 @@ describe('member update', () => {
       avatarUrl: 'https://cdn.example/display/default.png',
       lastSeenAt: expect.any(String),
     });
+  });
+
+  it('should record member update without channel', async () => {
+    seed();
+    const audit = auditFor({ timeout: auditMatch({ executorName: 'mod', reason: 'spam' }) });
+
+    await handleMemberUpdate(
+      fakeMember(guild, { nick: 'Old Nick' }),
+      fakeMember(guild, {
+        nick: 'New Nick',
+        roles: ['Member', 'Moderator'],
+        timeout: Date.now() + 60_000,
+      }),
+      deps({ events, audit }),
+    );
+
+    expect(send).not.toHaveBeenCalled();
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'member',
+        occurredAt: expect.any(String),
+        actorId: 'mod-1',
+        details: {
+          categories: ['nickname', 'roles', 'timeout'],
+          timeoutReason: 'spam',
+        },
+      },
+    ]);
+  });
+
+  it('should record untracked member update', async () => {
+    await handleMemberUpdate(
+      fakeMember(guild, { nick: 'Old Nick' }),
+      fakeMember(guild, { nick: 'New Nick' }),
+      deps({ events }),
+    );
+
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'member',
+        occurredAt: expect.any(String),
+        actorId: null,
+        details: { categories: ['nickname'] },
+      },
+    ]);
+    expect(members.get(guildId, userId)).toMatchObject({ guildId, userId });
   });
 
   it('should log removed timeout with moderator and reason', async () => {

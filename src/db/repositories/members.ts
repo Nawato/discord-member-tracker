@@ -24,6 +24,10 @@ export type ProfileUpdate = {
 export type MemberRepo = {
   upsert(member: MemberSnapshot): void;
   updateProfile(guildId: string, userId: string, profile: ProfileUpdate): void;
+  ensure(guildId: string, userId: string): void;
+  delete(guildId: string, userId: string): void;
+  purgeLeftBefore(guildId: string, cutoff: string): number;
+  purgePlaceholders?(guildId: string, cutoff: string): number;
   get(guildId: string, userId: string): MemberSnapshot | undefined;
 };
 
@@ -83,12 +87,63 @@ export function createMembersRepo(db: DatabaseSync): MemberRepo {
   const updateProfile = db.prepare(`
     UPDATE members
     SET
+      left_at = NULL,
       username = ?,
       global_name = ?,
       display_name = ?,
       avatar_url = ?,
       last_seen_at = ?
     WHERE guild_id = ? AND user_id = ?
+  `);
+  const insertMember = db.prepare(`
+    INSERT INTO members (
+      guild_id,
+      user_id,
+      joined_at,
+      left_at,
+      username,
+      global_name,
+      display_name,
+      avatar_url,
+      is_bot,
+      last_seen_at
+    )
+    VALUES (?, ?, NULL, NULL, NULL, NULL, NULL, NULL, 0, ?)
+    ON CONFLICT (guild_id, user_id) DO NOTHING
+  `);
+  const deleteMember = db.prepare(`
+    DELETE FROM members
+    WHERE guild_id = ? AND user_id = ?
+  `);
+  const purgeLeft = db.prepare(`
+    DELETE FROM members
+    WHERE guild_id = ?
+      AND left_at IS NOT NULL
+      AND left_at < ?
+      AND NOT EXISTS (
+        SELECT 1
+        FROM member_events
+        WHERE member_events.guild_id = members.guild_id
+          AND member_events.user_id = members.user_id
+          AND member_events.occurred_at >= ?
+      )
+  `);
+  const purgePlaceholders = db.prepare(`
+    DELETE FROM members
+    WHERE guild_id = ?
+      AND left_at IS NULL
+      AND username IS NULL
+      AND global_name IS NULL
+      AND display_name IS NULL
+      AND avatar_url IS NULL
+      AND last_seen_at < ?
+      AND NOT EXISTS (
+        SELECT 1
+        FROM member_events
+        WHERE member_events.guild_id = members.guild_id
+          AND member_events.user_id = members.user_id
+          AND member_events.occurred_at >= ?
+      )
   `);
   const select = db.prepare(`
     SELECT
@@ -131,6 +186,18 @@ export function createMembersRepo(db: DatabaseSync): MemberRepo {
         guildId,
         userId,
       );
+    },
+    ensure(guildId, userId) {
+      insertMember.run(guildId, userId, new Date().toISOString());
+    },
+    delete(guildId, userId) {
+      deleteMember.run(guildId, userId);
+    },
+    purgeLeftBefore(guildId, cutoff) {
+      return Number(purgeLeft.run(guildId, cutoff, cutoff).changes);
+    },
+    purgePlaceholders(guildId, cutoff) {
+      return Number(purgePlaceholders.run(guildId, cutoff, cutoff).changes);
     },
     get(guildId, userId) {
       const row = select.get(guildId, userId) as MemberRow | undefined;

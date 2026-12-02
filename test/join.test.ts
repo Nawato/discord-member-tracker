@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { Collection, EmbedBuilder, type Guild, type GuildMember } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { createEventRepo, type EventRepo } from '../src/db/repositories/events.js';
 import { createMembersRepo, type MemberRepo } from '../src/db/repositories/members.js';
 import { createSettingsRepo, type SettingsRepo } from '../src/db/repositories/settings.js';
 import { handleJoin, type TrackerDeps } from '../src/events/join.js';
@@ -43,6 +44,7 @@ describe('join', () => {
   let db: DatabaseSync;
   let settings: SettingsRepo;
   let members: MemberRepo;
+  let events: EventRepo;
   let send: Mock<TrackerDeps['send']>;
   let error: ReturnType<typeof vi.fn>;
   let logger: Logger;
@@ -52,6 +54,7 @@ describe('join', () => {
     db = openTestDb();
     settings = createSettingsRepo(db);
     members = createMembersRepo(db);
+    events = createEventRepo(db);
     send = vi.fn<TrackerDeps['send']>();
     error = vi.fn();
     logger = { error } as unknown as Logger;
@@ -90,6 +93,43 @@ describe('join', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(guild, channelId, expect.any(EmbedBuilder));
     expect(send.mock.calls[0]?.[2].data.title).toBe('Member joined');
+  });
+
+  it('should record join event without channel', async () => {
+    const resolveInvite = vi.fn(async () => ({
+      code: 'abc123',
+      inviterId: 'user-2',
+      inviterName: 'Inviter',
+    }));
+
+    await handleJoin(fakeMember(guild), deps({ events, resolveInvite }));
+
+    expect(send).not.toHaveBeenCalled();
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        guildId,
+        userId,
+        type: 'join',
+        occurredAt: expect.any(String),
+        actorId: null,
+        details: {},
+      },
+    ]);
+  });
+
+  it('should omit username and invite from join event', async () => {
+    const resolveInvite = vi.fn(async () => ({
+      code: 'abc123',
+      inviterId: 'user-2',
+      inviterName: 'Inviter',
+    }));
+
+    await handleJoin(fakeMember(guild), deps({ events, resolveInvite }));
+
+    const [event] = events.list(guildId, userId, 10, 0);
+    expect(event?.details).toEqual({});
+    expect(JSON.stringify(event)).not.toContain('test_user');
+    expect(JSON.stringify(event)).not.toContain('abc123');
   });
 
   it('should clear recent ban', async () => {

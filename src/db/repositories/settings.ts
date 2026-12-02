@@ -29,6 +29,7 @@ export type GuildSettings = {
 
 export type SettingsRepo = {
   get(guildId: string): GuildSettings;
+  listGuildIds(): string[];
   setChannel(guildId: string, channelId: string | null): void;
   setEnabled(guildId: string, enabled: boolean): void;
   setBots(guildId: string, enabled: boolean): void;
@@ -107,6 +108,11 @@ export function createSettingsRepo(db: DatabaseSync): SettingsRepo {
     VALUES (?, ?, ?)
     ON CONFLICT (guild_id) DO NOTHING
   `);
+  const listIds = db.prepare(`
+    SELECT guild_id
+    FROM guild_settings
+    ORDER BY guild_id
+  `);
   const updateChannel = db.prepare(
     'UPDATE guild_settings SET log_channel_id = ?, updated_at = ? WHERE guild_id = ?',
   );
@@ -152,6 +158,10 @@ export function createSettingsRepo(db: DatabaseSync): SettingsRepo {
     get(guildId) {
       ensure(guildId);
       return read(guildId);
+    },
+    listGuildIds() {
+      const rows = listIds.all() as { guild_id: string }[];
+      return rows.map((row) => row.guild_id);
     },
     setChannel(guildId, channelId) {
       write(guildId, updateChannel, channelId);

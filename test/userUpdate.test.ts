@@ -8,6 +8,7 @@ import {
   type User,
 } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { createEventRepo, type EventRepo } from '../src/db/repositories/events.js';
 import {
   createMembersRepo,
   type MemberRepo,
@@ -102,6 +103,7 @@ describe('user update', () => {
   let db: DatabaseSync;
   let settings: SettingsRepo;
   let members: MemberRepo;
+  let events: EventRepo;
   let send: Mock<TrackerDeps['send']>;
   let error: ReturnType<typeof vi.fn>;
   let logger: Logger;
@@ -110,6 +112,7 @@ describe('user update', () => {
     db = openTestDb();
     settings = createSettingsRepo(db);
     members = createMembersRepo(db);
+    events = createEventRepo(db);
     send = vi.fn<TrackerDeps['send']>();
     error = vi.fn();
     logger = { error } as unknown as Logger;
@@ -119,8 +122,8 @@ describe('user update', () => {
     db.close();
   });
 
-  function deps(): TrackerDeps {
-    return { settings, members, send, logger };
+  function deps(overrides: Partial<TrackerDeps> = {}): TrackerDeps {
+    return { settings, members, send, logger, ...overrides };
   }
 
   function seed(id: string, overrides: Partial<MemberSnapshot> = {}): void {
@@ -166,6 +169,53 @@ describe('user update', () => {
       avatarUrl: 'https://cdn.example/guilds/guild-1/guild-avatar.png',
       lastSeenAt: expect.any(String),
     });
+  });
+
+  it('should record profile event per guild without channel', async () => {
+    seed(guildId);
+    seed(otherGuildId);
+    const guild = fakeGuild(guildId, 'Test Guild');
+    const other = fakeGuild(otherGuildId, 'Other Guild');
+
+    await handleUserUpdate(
+      fakeUser({ username: 'old_user', avatar: 'oldhash' }),
+      fakeUser({ username: 'new_user', avatar: 'newhash' }),
+      fakeClient([guild, other]),
+      deps({ events }),
+    );
+
+    expect(send).not.toHaveBeenCalled();
+    for (const id of [guildId, otherGuildId]) {
+      expect(events.list(id, userId, 10, 0)).toMatchObject([
+        {
+          type: 'profile',
+          occurredAt: expect.any(String),
+          actorId: null,
+          details: { labels: ['Username'], avatar: true },
+        },
+      ]);
+    }
+  });
+
+  it('should record untracked profile event', async () => {
+    const guild = fakeGuild(guildId, 'Test Guild');
+
+    await handleUserUpdate(
+      fakeUser({ username: 'old_user' }),
+      fakeUser({ username: 'new_user' }),
+      fakeClient([guild]),
+      deps({ events }),
+    );
+
+    expect(events.list(guildId, userId, 10, 0)).toMatchObject([
+      {
+        type: 'profile',
+        occurredAt: expect.any(String),
+        actorId: null,
+        details: { labels: ['Username'], avatar: false },
+      },
+    ]);
+    expect(members.get(guildId, userId)).toMatchObject({ guildId, userId });
   });
 
   it('should log avatar-only change', async () => {

@@ -10,6 +10,7 @@ import {
 } from '../lib/diff.js';
 import type { TrackerDeps } from './join.js';
 import { auditModerator } from './moderation.js';
+import { record } from './record.js';
 
 type RoleEntry = { id: string; name: string };
 
@@ -102,8 +103,7 @@ export async function handleMemberUpdate(
 
   const screening = settings.logJoins ? diffScreening(oldMember.pending, newMember.pending) : null;
 
-  const channelId = settings.logChannelId;
-  if (!channelId || (!nickname && !serverAvatar && !roles && !timeout && !boost && !screening)) {
+  if (!nickname && !serverAvatar && !roles && !timeout && !boost && !screening) {
     return;
   }
 
@@ -117,6 +117,38 @@ export async function handleMemberUpdate(
     });
     timeoutActor = auditModerator(match);
     timeoutReason = match?.reason ?? null;
+  }
+
+  const categories: string[] = [];
+  if (nickname) {
+    categories.push('nickname');
+  }
+  if (serverAvatar) {
+    categories.push('serverAvatar');
+  }
+  if (roles) {
+    categories.push('roles');
+  }
+  if (timeout) {
+    categories.push('timeout');
+  }
+  if (boost) {
+    categories.push('boost');
+  }
+  if (screening) {
+    categories.push('screening');
+  }
+
+  const details: Record<string, unknown> = { categories };
+  if (timeoutReason !== null) {
+    details.timeoutReason = timeoutReason;
+  }
+
+  record(deps, newMember.guild.id, userId, 'member', details, timeoutActor?.id, now);
+
+  const channelId = settings.logChannelId;
+  if (!channelId) {
+    return;
   }
 
   const view: MemberUpdateView = {

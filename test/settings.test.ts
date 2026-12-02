@@ -64,6 +64,15 @@ describe('settings', () => {
     expect(row?.count).toBe(1);
   });
 
+  it('should list guild ids', () => {
+    expect(repo.listGuildIds()).toEqual([]);
+
+    repo.get('guild-b');
+    repo.setChannel('guild-a', 'channel-1');
+
+    expect(repo.listGuildIds()).toEqual(['guild-a', 'guild-b']);
+  });
+
   it('should set and clear channel', () => {
     repo.setChannel(guildId, 'channel-1');
     expect(repo.get(guildId).logChannelId).toBe('channel-1');
