@@ -13,8 +13,17 @@ export type MemberSnapshot = {
   lastSeenAt: string;
 };
 
+export type ProfileUpdate = {
+  username: string | null;
+  globalName: string | null;
+  displayName: string | null;
+  avatarUrl: string | null;
+  lastSeenAt: string;
+};
+
 export type MemberRepo = {
   upsert(member: MemberSnapshot): void;
+  updateProfile(guildId: string, userId: string, profile: ProfileUpdate): void;
   get(guildId: string, userId: string): MemberSnapshot | undefined;
 };
 
@@ -71,6 +80,16 @@ export function createMembersRepo(db: DatabaseSync): MemberRepo {
       is_bot = excluded.is_bot,
       last_seen_at = excluded.last_seen_at
   `);
+  const updateProfile = db.prepare(`
+    UPDATE members
+    SET
+      username = ?,
+      global_name = ?,
+      display_name = ?,
+      avatar_url = ?,
+      last_seen_at = ?
+    WHERE guild_id = ? AND user_id = ?
+  `);
   const select = db.prepare(`
     SELECT
       guild_id,
@@ -100,6 +119,17 @@ export function createMembersRepo(db: DatabaseSync): MemberRepo {
         member.avatarUrl,
         member.isBot ? 1 : 0,
         member.lastSeenAt,
+      );
+    },
+    updateProfile(guildId, userId, profile) {
+      updateProfile.run(
+        profile.username,
+        profile.globalName,
+        profile.displayName,
+        profile.avatarUrl,
+        profile.lastSeenAt,
+        guildId,
+        userId,
       );
     },
     get(guildId, userId) {

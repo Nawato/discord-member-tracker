@@ -58,6 +58,27 @@ describe('format', () => {
     expect(escapeName('a\\b')).toBe('a\\\\b');
   });
 
+  it('should strip control characters and bidi overrides', () => {
+    expect(escapeName('bad\nname')).toBe('badname');
+    expect(escapeName('bad\tname')).toBe('badname');
+    expect(escapeName('bad\u0085name')).toBe('badname');
+    expect(escapeName('\u202ebad\u202cname')).toBe('badname');
+    expect(escapeName('\u2066bad\u2069name')).toBe('badname');
+    expect(escapeName('bad\u2028name')).toBe('badname');
+  });
+
+  it('should keep zero-width joiners', () => {
+    expect(escapeName('a\u200Db')).toBe('a\u200Db');
+    expect(escapeName('a\u200Cb')).toBe('a\u200Cb');
+    expect(escapeName('\u2066a\u200Db\u2069')).toBe('a\u200Db');
+  });
+
+  it('should escape markdown after stripping controls', () => {
+    expect(escapeName('bad\n*name*')).toBe('bad\\*name\\*');
+    expect(escapeName('bad\t_name_')).toBe('bad\\_name\\_');
+    expect(escapeName('\u202a*role*\u202c')).toBe('\\*role\\*');
+  });
+
   it('should leave plain names unchanged', () => {
     expect(escapeName('Alice')).toBe('Alice');
   });

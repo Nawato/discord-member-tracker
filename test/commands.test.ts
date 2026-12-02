@@ -257,7 +257,13 @@ describe('commands', () => {
       throw new Error('Missing category option');
     }
 
-    expect(category.choices?.map((choice) => choice.value)).toEqual(['joins', 'leaves']);
+    expect(category.choices?.map((choice) => choice.value)).toEqual([
+      'joins',
+      'leaves',
+      'profile',
+      'roles',
+      'moderation',
+    ]);
   });
 
   it('should set ManageGuild default permissions', () => {
@@ -326,11 +332,30 @@ describe('settings', () => {
     ]);
   });
 
+  it('should toggle moderation', async () => {
+    const settings = fakeSettings();
+    const { interaction, replies } = fakeInteraction({
+      commandName: 'settings',
+      subcommand: 'toggle',
+      strings: { category: 'moderation' },
+      booleans: { enabled: false },
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(settings.setCategory).toHaveBeenCalledWith(guildId, 'moderation', false);
+    expect(replies).toEqual([
+      { content: 'Moderation logging disabled.', flags: MessageFlags.Ephemeral },
+    ]);
+  });
+
   it('should show channel and toggles', async () => {
     const settings = fakeSettings({
       logChannelId: channelId,
       enabled: false,
       logJoins: false,
+      logProfile: false,
+      logModeration: false,
     });
     const { interaction, replies } = fakeInteraction({
       commandName: 'settings',
@@ -340,11 +365,23 @@ describe('settings', () => {
     await runCommand(interaction, buildDeps({ settings: settings.repo }));
 
     expect(replies[0]?.flags).toBe(MessageFlags.Ephemeral);
-    expect(fieldNames(replies)).toEqual(['Log channel', 'Enabled', 'Bots', 'Joins', 'Leaves']);
+    expect(fieldNames(replies)).toEqual([
+      'Log channel',
+      'Enabled',
+      'Bots',
+      'Joins',
+      'Leaves',
+      'Profile',
+      'Roles',
+      'Moderation',
+    ]);
     expect(fieldValue(replies, 'Log channel')).toBe(`<#${channelId}>`);
     expect(fieldValue(replies, 'Enabled')).toBe('Disabled');
     expect(fieldValue(replies, 'Joins')).toBe('Disabled');
     expect(fieldValue(replies, 'Leaves')).toBe('Enabled');
+    expect(fieldValue(replies, 'Profile')).toBe('Disabled');
+    expect(fieldValue(replies, 'Roles')).toBe('Enabled');
+    expect(fieldValue(replies, 'Moderation')).toBe('Disabled');
   });
 
   it('should show unset channel', async () => {

@@ -8,17 +8,31 @@ import type { Logger } from '../lib/logger.js';
 import { handleInteraction } from './interactionCreate.js';
 import { handleJoin, type TrackerDeps } from './join.js';
 import { handleLeave } from './leave.js';
+import { handleMemberUpdate } from './memberUpdate.js';
+import { seedGuilds } from './seed.js';
+import { handleUserUpdate } from './userUpdate.js';
 
 function logFailure(error: unknown, logger: Logger, event: string): void {
   logger.error({ err: error, event }, 'Event handler failed');
 }
 
-export function registerEvents(client: Client, db: DatabaseSync, logger: Logger): void {
+export function registerEvents(
+  client: Client,
+  db: DatabaseSync,
+  logger: Logger,
+  seedLimit: number,
+): void {
   const settings = createSettingsRepo(db);
   const members = createMembersRepo(db);
 
   const trackerDeps: TrackerDeps = { settings, members, send: sendLog, logger };
   const commandDeps: CommandDeps = { settings, logger, checkChannel, send: sendLog };
+
+  client.once(Events.ClientReady, () => {
+    void seedGuilds(client, settings, members, seedLimit, logger).catch((error) => {
+      logFailure(error, logger, Events.ClientReady);
+    });
+  });
 
   client.on(Events.GuildMemberAdd, (member) => {
     void handleJoin(member, trackerDeps).catch((error) => {
@@ -30,6 +44,20 @@ export function registerEvents(client: Client, db: DatabaseSync, logger: Logger)
     void handleLeave(member, trackerDeps).catch((error) => {
       logFailure(error, logger, Events.GuildMemberRemove);
     });
+  });
+
+  client.on(Events.GuildMemberUpdate, (oldMember, newMember) => {
+    void handleMemberUpdate(oldMember, newMember, trackerDeps).catch((error) => {
+      logFailure(error, logger, Events.GuildMemberUpdate);
+    });
+  });
+
+  client.on(Events.UserUpdate, (oldUser, newUser) => {
+    void handleUserUpdate(oldUser.partial ? null : oldUser, newUser, client, trackerDeps).catch(
+      (error) => {
+        logFailure(error, logger, Events.UserUpdate);
+      },
+    );
   });
 
   client.on(Events.InteractionCreate, (interaction) => {

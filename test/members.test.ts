@@ -4,6 +4,7 @@ import {
   createMembersRepo,
   type MemberRepo,
   type MemberSnapshot,
+  type ProfileUpdate,
 } from '../src/db/repositories/members.js';
 import { openTestDb } from './helpers/db.js';
 
@@ -22,6 +23,18 @@ const base: MemberSnapshot = {
 
 function buildMember(overrides: Partial<MemberSnapshot> = {}): MemberSnapshot {
   return { ...base, ...overrides };
+}
+
+const profile: ProfileUpdate = {
+  username: 'new-name',
+  globalName: 'New Global',
+  displayName: 'New Display',
+  avatarUrl: 'https://cdn.example/new.png',
+  lastSeenAt: '2026-02-01T00:00:00.000Z',
+};
+
+function buildProfile(overrides: Partial<ProfileUpdate> = {}): ProfileUpdate {
+  return { ...profile, ...overrides };
 }
 
 describe('members', () => {
@@ -103,6 +116,60 @@ describe('members', () => {
       globalName: 'New Global',
       displayName: 'New Display',
       avatarUrl: 'https://cdn.example/new.png',
+    });
+  });
+
+  it('should update profile fields via updateProfile', () => {
+    repo.upsert(buildMember());
+
+    repo.updateProfile(base.guildId, base.userId, buildProfile());
+
+    expect(repo.get(base.guildId, base.userId)).toMatchObject({
+      username: 'new-name',
+      globalName: 'New Global',
+      displayName: 'New Display',
+      avatarUrl: 'https://cdn.example/new.png',
+      lastSeenAt: '2026-02-01T00:00:00.000Z',
+    });
+  });
+
+  it('should keep join and leave times on profile update', () => {
+    repo.upsert(buildMember({ leftAt: '2026-01-02T00:00:00.000Z', isBot: true }));
+
+    repo.updateProfile(base.guildId, base.userId, buildProfile());
+
+    const member = repo.get(base.guildId, base.userId);
+    expect(member?.joinedAt).toBe(base.joinedAt);
+    expect(member?.leftAt).toBe('2026-01-02T00:00:00.000Z');
+    expect(member?.isBot).toBe(true);
+  });
+
+  it('should ignore profile update for unknown member', () => {
+    repo.updateProfile(base.guildId, 'missing', buildProfile());
+
+    expect(repo.get(base.guildId, 'missing')).toBeUndefined();
+  });
+
+  it('should store null profile values', () => {
+    repo.upsert(buildMember());
+
+    repo.updateProfile(
+      base.guildId,
+      base.userId,
+      buildProfile({
+        username: null,
+        globalName: null,
+        displayName: null,
+        avatarUrl: null,
+      }),
+    );
+
+    expect(repo.get(base.guildId, base.userId)).toMatchObject({
+      username: null,
+      globalName: null,
+      displayName: null,
+      avatarUrl: null,
+      lastSeenAt: '2026-02-01T00:00:00.000Z',
     });
   });
 

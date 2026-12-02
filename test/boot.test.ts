@@ -88,7 +88,7 @@ describe('boot', () => {
     );
 
     expect(registerEvents).toHaveBeenCalledOnce();
-    expect(registerEvents).toHaveBeenCalledWith(client, db, logger);
+    expect(registerEvents).toHaveBeenCalledWith(client, db, logger, config.seedMemberLimit);
     expect(registerEvents).toHaveBeenCalledBefore(client.login);
   });
 

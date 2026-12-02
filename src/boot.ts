@@ -129,7 +129,7 @@ export async function startBot(overrides: Partial<BootDeps> = {}): Promise<Bot> 
       );
     });
 
-    deps.registerEvents(bootClient, openedDb, bootLogger);
+    deps.registerEvents(bootClient, openedDb, bootLogger, config.seedMemberLimit);
 
     await bootClient.login(config.discordToken);
 

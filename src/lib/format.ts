@@ -1,6 +1,7 @@
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 const MARKDOWN = /[\\*_~`|>[\]#]/g;
 
 export function timestamp(date: Date, style: 'R' | 'f' | 'F' = 'R'): string {
@@ -34,7 +35,11 @@ export function duration(from: Date, to: Date): string {
 }
 
 export function escapeName(value: string): string {
-  return value.replace(MARKDOWN, '\\$&');
+  return value
+    .replace(HIDDEN, (character) =>
+      character === '\u200C' || character === '\u200D' ? character : '',
+    )
+    .replace(MARKDOWN, '\\$&');
 }
 
 export function truncate(value: string, max: number): string {

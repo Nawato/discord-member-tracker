@@ -9,7 +9,13 @@ import {
 import type { Category, GuildSettings } from '../db/repositories/settings.js';
 import type { CommandDeps } from './index.js';
 
-const visibleCategories = ['joins', 'leaves'] as const satisfies readonly Category[];
+const visibleCategories = [
+  'joins',
+  'leaves',
+  'profile',
+  'roles',
+  'moderation',
+] as const satisfies readonly Category[];
 
 const categoryFields = {
   joins: 'logJoins',
