@@ -157,6 +157,17 @@ describe('moderation', () => {
     expect(recentBans.size).toBe(0);
   });
 
+  it('should skip bot unban when bot logging off', async () => {
+    settings.setChannel(guildId, channelId);
+    const audit = auditFor({ unban: auditMatch() });
+
+    await handleUnban(fakeBan(guild, null, true), deps({ audit }));
+
+    expect(send).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+    expect(recentBans.size).toBe(0);
+  });
+
   it('should log bot ban when bot logging on', async () => {
     settings.setChannel(guildId, channelId);
     settings.setBots(guildId, true);

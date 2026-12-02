@@ -2,8 +2,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import { type Client, Events } from 'discord.js';
 import type { CommandDeps } from '../commands/index.js';
 import { createMembersRepo } from '../db/repositories/members.js';
-import { createSettingsRepo } from '../db/repositories/settings.js';
+import { createSettingsRepo, type SettingsRepo } from '../db/repositories/settings.js';
 import { findAudit, findLeaveAction } from '../lib/audit.js';
+import { createInviteTracker, type InviteTracker } from '../lib/invites.js';
 import { checkChannel, sendLog } from '../lib/logChannel.js';
 import type { Logger } from '../lib/logger.js';
 import { handleInteraction } from './interactionCreate.js';
@@ -18,6 +19,25 @@ function logFailure(error: unknown, logger: Logger, event: string): void {
   logger.error({ err: error, event }, 'Event handler failed');
 }
 
+async function syncInvites(
+  client: Client,
+  settings: SettingsRepo,
+  invites: InviteTracker,
+  logger: Logger,
+): Promise<void> {
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      const guildSettings = settings.get(guild.id);
+      if (!guildSettings.enabled || !guildSettings.logChannelId || !guildSettings.logInvites) {
+        continue;
+      }
+      await invites.sync(guild);
+    } catch (error) {
+      logger.error({ err: error, guildId: guild.id }, 'Failed to sync guild invites');
+    }
+  }
+}
+
 export function registerEvents(
   client: Client,
   db: DatabaseSync,
@@ -26,6 +46,7 @@ export function registerEvents(
 ): void {
   const settings = createSettingsRepo(db);
   const members = createMembersRepo(db);
+  const invites = createInviteTracker(logger);
 
   const recentBans = new Map<string, number>();
 
@@ -37,11 +58,15 @@ export function registerEvents(
     audit: findAudit,
     leaveAudit: findLeaveAction,
     recentBans,
+    resolveInvite: (guild) => invites.resolve(guild),
   };
   const commandDeps: CommandDeps = { settings, logger, checkChannel, send: sendLog };
 
   client.once(Events.ClientReady, () => {
     void seedGuilds(client, settings, members, seedLimit, logger).catch((error) => {
+      logFailure(error, logger, Events.ClientReady);
+    });
+    void syncInvites(client, settings, invites, logger).catch((error) => {
       logFailure(error, logger, Events.ClientReady);
     });
   });
@@ -88,5 +113,13 @@ export function registerEvents(
     void handleInteraction(interaction, commandDeps).catch((error) => {
       logFailure(error, logger, Events.InteractionCreate);
     });
+  });
+
+  client.on(Events.InviteCreate, (invite) => {
+    invites.create(invite);
+  });
+
+  client.on(Events.InviteDelete, (invite) => {
+    invites.remove(invite);
   });
 }

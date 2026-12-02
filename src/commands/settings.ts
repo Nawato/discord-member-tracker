@@ -6,17 +6,8 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from 'discord.js';
-import type { Category, GuildSettings } from '../db/repositories/settings.js';
+import { type Category, categories, type GuildSettings } from '../db/repositories/settings.js';
 import type { CommandDeps } from './index.js';
-
-const visibleCategories = [
-  'joins',
-  'leaves',
-  'profile',
-  'roles',
-  'moderation',
-  'boosts',
-] as const satisfies readonly Category[];
 
 const categoryFields = {
   joins: 'logJoins',
@@ -57,7 +48,7 @@ builder.addSubcommand((subcommand) =>
         .setDescription('Category to change.')
         .setRequired(true)
         .addChoices(
-          visibleCategories.map((category) => ({
+          categories.map((category) => ({
             name: categoryLabels[category],
             value: category,
           })),
@@ -102,7 +93,7 @@ function buildView(settings: GuildSettings): EmbedBuilder {
       },
       { name: 'Enabled', value: label(settings.enabled), inline: true },
       { name: 'Bots', value: label(settings.logBots), inline: true },
-      ...visibleCategories.map((category) => ({
+      ...categories.map((category) => ({
         name: categoryLabels[category],
         value: label(settings[categoryFields[category]]),
         inline: true,
@@ -135,7 +126,7 @@ export async function run(
     }
     case 'toggle': {
       const value = interaction.options.getString('category', true);
-      const category = visibleCategories.find((entry) => entry === value);
+      const category = categories.find((entry) => entry === value);
       if (!category) {
         await reply(interaction, 'Unknown category.');
         break;

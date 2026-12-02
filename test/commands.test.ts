@@ -108,15 +108,24 @@ function buildDeps(overrides: Partial<CommandDeps> = {}): CommandDeps {
 
 type GuildOptions = {
   canViewAudit?: boolean | null;
+  canManageGuild?: boolean;
 };
 
-function fakeGuild({ canViewAudit = true }: GuildOptions = {}): Guild {
+function fakeGuild({ canViewAudit = true, canManageGuild = true }: GuildOptions = {}): Guild {
   return {
     id: guildId,
     name: 'Test Guild',
     roles: { everyone: { id: guildId } },
     members: {
-      me: canViewAudit === null ? null : { permissions: { has: () => canViewAudit } },
+      me:
+        canViewAudit === null
+          ? null
+          : {
+              permissions: {
+                has: (flag: bigint) =>
+                  flag === PermissionFlagsBits.ManageGuild ? canManageGuild : canViewAudit,
+              },
+            },
     },
   } as unknown as Guild;
 }
@@ -270,6 +279,7 @@ describe('commands', () => {
       'profile',
       'roles',
       'moderation',
+      'invites',
       'boosts',
     ]);
   });
@@ -357,6 +367,23 @@ describe('settings', () => {
     ]);
   });
 
+  it('should toggle invites', async () => {
+    const settings = fakeSettings();
+    const { interaction, replies } = fakeInteraction({
+      commandName: 'settings',
+      subcommand: 'toggle',
+      strings: { category: 'invites' },
+      booleans: { enabled: false },
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(settings.setCategory).toHaveBeenCalledWith(guildId, 'invites', false);
+    expect(replies).toEqual([
+      { content: 'Invites logging disabled.', flags: MessageFlags.Ephemeral },
+    ]);
+  });
+
   it('should toggle boosts', async () => {
     const settings = fakeSettings();
     const { interaction, replies } = fakeInteraction({
@@ -381,6 +408,7 @@ describe('settings', () => {
       logJoins: false,
       logProfile: false,
       logModeration: false,
+      logInvites: false,
       logBoosts: false,
     });
     const { interaction, replies } = fakeInteraction({
@@ -400,6 +428,7 @@ describe('settings', () => {
       'Profile',
       'Roles',
       'Moderation',
+      'Invites',
       'Boosts',
     ]);
     expect(fieldValue(replies, 'Log channel')).toBe(`<#${channelId}>`);
@@ -409,6 +438,7 @@ describe('settings', () => {
     expect(fieldValue(replies, 'Profile')).toBe('Disabled');
     expect(fieldValue(replies, 'Roles')).toBe('Enabled');
     expect(fieldValue(replies, 'Moderation')).toBe('Disabled');
+    expect(fieldValue(replies, 'Invites')).toBe('Disabled');
     expect(fieldValue(replies, 'Boosts')).toBe('Disabled');
   });
 
@@ -487,7 +517,7 @@ describe('logchannel', () => {
 
     expect(settings.setChannel).toHaveBeenCalledWith(guildId, channelId);
     expect(edits).toEqual([
-      `Log channel set to <#${channelId}>. Warning: the bot lacks View Audit Log; kick/ban/timeout attribution will be limited until the permission is granted.`,
+      `Log channel set to <#${channelId}>. Warning: the bot lacks View Audit Log; kick/ban/unban/timeout attribution will be limited until the permission is granted.`,
     ]);
   });
 
@@ -504,7 +534,24 @@ describe('logchannel', () => {
 
     expect(settings.setChannel).toHaveBeenCalledWith(guildId, channelId);
     expect(edits).toEqual([
-      `Log channel set to <#${channelId}>. Warning: the bot lacks View Audit Log; kick/ban/timeout attribution will be limited until the permission is granted.`,
+      `Log channel set to <#${channelId}>. Warning: the bot lacks View Audit Log; kick/ban/unban/timeout attribution will be limited until the permission is granted. Warning: the bot lacks Manage Guild; invite tracking will be disabled until the permission is granted.`,
+    ]);
+  });
+
+  it('should warn without manage guild', async () => {
+    const settings = fakeSettings();
+    const { interaction, edits } = fakeInteraction({
+      commandName: 'logchannel',
+      subcommand: 'set',
+      guild: fakeGuild({ canManageGuild: false }),
+      channels: { channel: fakeChannel() },
+    });
+
+    await runCommand(interaction, buildDeps({ settings: settings.repo }));
+
+    expect(settings.setChannel).toHaveBeenCalledWith(guildId, channelId);
+    expect(edits).toEqual([
+      `Log channel set to <#${channelId}>. Warning: the bot lacks Manage Guild; invite tracking will be disabled until the permission is granted.`,
     ]);
   });
 

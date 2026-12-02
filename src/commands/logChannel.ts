@@ -58,6 +58,8 @@ async function setChannel(
   const everyone = channel?.permissionsFor(guild.roles.everyone);
   const isPublic = everyone?.has(PermissionFlagsBits.ViewChannel) ?? true;
   const canViewAudit = guild.members.me?.permissions.has(PermissionFlagsBits.ViewAuditLog) ?? false;
+  const canManageGuild =
+    guild.members.me?.permissions.has(PermissionFlagsBits.ManageGuild) ?? false;
   deps.settings.setChannel(guild.id, selected.id);
 
   const warnings: string[] = [];
@@ -68,7 +70,12 @@ async function setChannel(
   }
   if (!canViewAudit) {
     warnings.push(
-      'Warning: the bot lacks View Audit Log; kick/ban/timeout attribution will be limited until the permission is granted.',
+      'Warning: the bot lacks View Audit Log; kick/ban/unban/timeout attribution will be limited until the permission is granted.',
+    );
+  }
+  if (!canManageGuild) {
+    warnings.push(
+      'Warning: the bot lacks Manage Guild; invite tracking will be disabled until the permission is granted.',
     );
   }
 

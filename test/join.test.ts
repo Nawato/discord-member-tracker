@@ -66,6 +66,10 @@ describe('join', () => {
     return { settings, members, send, logger, ...overrides };
   }
 
+  function inviteField() {
+    return send.mock.calls[0]?.[2].data.fields?.find((field) => field.name === 'Invite');
+  }
+
   it('should store member and send embed', async () => {
     settings.setChannel(guildId, channelId);
 
@@ -144,6 +148,70 @@ describe('join', () => {
 
     expect(send).not.toHaveBeenCalled();
     expect(members.get(guildId, userId)?.isBot).toBe(true);
+  });
+
+  it('should include invite', async () => {
+    settings.setChannel(guildId, channelId);
+    const resolveInvite = vi.fn(async () => ({
+      code: 'abc123',
+      inviterId: 'user-2',
+      inviterName: 'Inviter',
+    }));
+
+    await handleJoin(fakeMember(guild), deps({ resolveInvite }));
+
+    expect(resolveInvite).toHaveBeenCalledWith(guild);
+    expect(inviteField()?.value).toBe('abc123 by <@user-2> (Inviter)');
+  });
+
+  it('should mark unknown invite', async () => {
+    settings.setChannel(guildId, channelId);
+    const resolveInvite = vi.fn(async () => null);
+
+    await handleJoin(fakeMember(guild), deps({ resolveInvite }));
+
+    expect(inviteField()?.value).toBe('Unknown');
+  });
+
+  it('should omit invite when invites off', async () => {
+    settings.setChannel(guildId, channelId);
+    settings.setCategory(guildId, 'invites', false);
+    const resolveInvite = vi.fn(async () => ({
+      code: 'abc123',
+      inviterId: 'user-2',
+      inviterName: 'Inviter',
+    }));
+
+    await handleJoin(fakeMember(guild), deps({ resolveInvite }));
+
+    expect(resolveInvite).not.toHaveBeenCalled();
+    expect(inviteField()).toBeUndefined();
+  });
+
+  it('should skip invite when joins off', async () => {
+    settings.setChannel(guildId, channelId);
+    settings.setCategory(guildId, 'joins', false);
+    const resolveInvite = vi.fn(async () => null);
+
+    await handleJoin(fakeMember(guild), deps({ resolveInvite }));
+
+    expect(resolveInvite).not.toHaveBeenCalled();
+  });
+
+  it('should log invite failure', async () => {
+    settings.setChannel(guildId, channelId);
+    const resolveInvite = vi.fn(async () => {
+      throw new Error('boom');
+    });
+
+    await expect(handleJoin(fakeMember(guild), deps({ resolveInvite }))).resolves.toBeUndefined();
+
+    expect(inviteField()?.value).toBe('Unknown');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error), guildId, userId }),
+      'Failed to resolve join invite',
+    );
   });
 
   it('should store join date when missing', async () => {

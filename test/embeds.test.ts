@@ -63,6 +63,46 @@ describe('join embed', () => {
     expect(field(embed, 'Joined')?.value).toBe('<t:1706933106:F>');
   });
 
+  it('should include invite', () => {
+    const embed = buildJoin(
+      joinView({
+        invite: { code: 'abc123', inviterId: '987654321098765432', inviterName: 'Mod_*Name*' },
+      }),
+    );
+
+    expect(field(embed, 'Invite')?.value).toBe(
+      'abc123 by <@987654321098765432> (Mod\\_\\*Name\\*)',
+    );
+  });
+
+  it('should render invite without name', () => {
+    const embed = buildJoin(
+      joinView({ invite: { code: 'abc123', inviterId: '987654321098765432', inviterName: null } }),
+    );
+
+    expect(field(embed, 'Invite')?.value).toBe('abc123 by <@987654321098765432>');
+  });
+
+  it('should render invite code without inviter', () => {
+    const embed = buildJoin(
+      joinView({ invite: { code: 'abc123', inviterId: null, inviterName: null } }),
+    );
+
+    expect(field(embed, 'Invite')?.value).toBe('abc123');
+  });
+
+  it('should show unknown invite', () => {
+    const embed = buildJoin(joinView({ invite: null }));
+
+    expect(field(embed, 'Invite')?.value).toBe('Unknown');
+  });
+
+  it('should omit invite when absent', () => {
+    const embed = buildJoin(joinView());
+
+    expect(field(embed, 'Invite')).toBeUndefined();
+  });
+
   it('should include thumbnail, footer, and timestamp', () => {
     const embed = buildJoin(joinView());
 

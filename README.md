@@ -2,19 +2,25 @@
 
 Discord bot that tracks member lifecycle events.
 
-Status: Phase 4 — moderation attribution, boosts, and screening.
+Status: Phase 5 — invite tracking.
 
-Phase 4 logs joins, leaves, profile changes (nickname, username and global
+Phase 5 logs joins, leaves, profile changes (nickname, username and global
 display name, global and server avatar), role changes, timeout changes (applied
-and removed), and boost starts and ends. Screening completions follow the
-`joins` toggle. With View Audit Log, timeout entries also include the moderator
-and reason, and kicks, bans, and unbans are attributed to moderators. Without
-View Audit Log, bans and unbans still log with an `Unknown` moderator, kicks
-cannot be distinguished from leaves, and timeout changes omit the `By` and
-reason lines. Ban and member leave events are deduped so a ban produces one log.
-Timeout expiry is inferred only when a later member update clears an elapsed
-timeout; Discord does not emit a dedicated expiry event. Invite tracking arrives
-in Phase 5.
+and removed), boost starts and ends, and the invite source on joins. Screening
+completions follow the `joins` toggle. With View Audit Log, timeout entries also
+include the moderator and reason, and kicks, bans, and unbans are attributed to
+moderators. Without View Audit Log, bans and unbans still log with an `Unknown`
+moderator, kicks cannot be distinguished from leaves, and timeout changes omit
+the `By` and reason lines. With View Audit Log, ban and member leave events are
+deduped so a ban produces one log; without it, a fast ban/leave race can log
+both. Timeout expiry is inferred only when a later member update clears an
+elapsed timeout; Discord does not emit a dedicated expiry event.
+
+Invite tracking is approximate: the bot compares invite use counts before and
+after a join. It requires the Guild Invites intent and the bot's Manage Guild
+permission, and it is gated by the `invites` toggle. A cold or missing baseline,
+a failed invite fetch, a vanity URL, or a single-use invite deleted before the
+join is processed can show `Unknown`.
 
 ## Requirements
 
@@ -38,15 +44,19 @@ in Phase 5.
 3. Fill in `DISCORD_TOKEN` and `DISCORD_CLIENT_ID` in `.env`.
 
 4. In the Discord Developer Portal, open the bot settings and enable
-   **Server Members Intent** under Privileged Gateway Intents.
+   **Server Members Intent** under Privileged Gateway Intents. The Guild Invites
+   intent is enabled by the bot and needs no portal toggle.
 
-5. Invite the bot with the `bot` and `applications.commands` scopes. Phase 4 bot
-   permissions are View Channels, Send Messages, and Embed Links — permission
-   integer `19456`. Add View Audit Log (`+128`, integer `19584`) for kick, ban,
-   unban, and timeout attribution; without it those logs are less detailed.
-   Manage Guild remains the user permission for `/logchannel` and `/settings`
-   and a future bot permission for invite tracking, not a Phase 4 bot
-   permission.
+5. Invite the bot with the `bot` and `applications.commands` scopes. Phase 5 bot
+   permissions are View Channels, Send Messages, Embed Links, View Audit Log,
+   and Manage Guild — permission integer `19616` (`19456` base + `128` View
+   Audit Log + `32` Manage Guild). View Audit Log enables kick, ban, unban, and
+   timeout attribution; without it those logs are less detailed. Manage Guild
+   enables invite tracking but grants broad guild-management power; when invite
+   tracking is skipped or disabled, use the least-privilege integer `19584`
+   (base plus View Audit Log) instead. Without Manage Guild, joins show an
+   `Unknown` invite. Manage Guild is also the user permission for `/logchannel`
+   and `/settings`.
 
 6. Register the slash commands:
 
@@ -66,50 +76,61 @@ in Phase 5.
 
 8. In the server, run `/logchannel set channel:#channel`. Keep the log channel
    private so only staff can see member details. After setting it, restart the
-   bot once so startup seeding warms member caches and snapshots for that guild.
+   bot once so startup seeding warms member caches and snapshots and syncs
+   invites for that guild.
 
 ## Commands
 
 `/logchannel` and `/settings` require the Manage Guild permission from the user
-running the command; the bot does not need it in Phase 4. Manage Guild remains a
-future bot permission for invite tracking. View Audit Log is required for kick,
-ban, unban, and timeout attribution. Without it, bans and unbans still log with
-an `Unknown` moderator, kicks cannot be distinguished and appear as leaves, and
-timeout changes omit the `By` and reason lines. Audit reasons are copied into the
-log channel, so channel visibility matters as much as View Audit Log.
-`/logchannel set` warns when the bot cannot view the audit log.
+running the command. The bot needs View Audit Log for kick, ban, unban, and
+timeout attribution, and Manage Guild for invite tracking. Without View Audit
+Log, bans and unbans still log with an `Unknown` moderator, kicks cannot be
+distinguished and appear as leaves, and timeout changes omit the `By` and reason
+lines. Without Manage Guild, invite tracking is disabled and joins show an
+`Unknown` invite. Audit reasons are copied into the log channel, so channel
+visibility matters as much as View Audit Log. `/logchannel set` warns when the
+bot cannot view the audit log, limiting kick/ban/unban/timeout attribution, or
+lacks Manage Guild.
 
-| Command                                                                                        | Purpose                                         |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `/logchannel set channel:<#channel>`                                                           | Set the channel where member events are logged. |
-| `/logchannel disable`                                                                          | Stop logging to the configured channel.         |
-| `/logchannel test`                                                                             | Send a test message to the log channel.         |
-| `/settings view`                                                                               | Show the current log settings.                  |
-| `/settings toggle category:<joins\|leaves\|profile\|roles\|moderation\|boosts> enabled:<bool>` | Enable or disable logging for one category.     |
-| `/settings bots enabled:<bool>`                                                                | Include or exclude bot activity in logs.        |
-| `/settings enabled enabled:<bool>`                                                             | Turn all member logging on or off.              |
+| Command                                                                                                   | Purpose                                         |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `/logchannel set channel:<#channel>`                                                                      | Set the channel where member events are logged. |
+| `/logchannel disable`                                                                                     | Stop logging to the configured channel.         |
+| `/logchannel test`                                                                                        | Send a test message to the log channel.         |
+| `/settings view`                                                                                          | Show the current log settings.                  |
+| `/settings toggle category:<joins\|leaves\|profile\|roles\|moderation\|invites\|boosts> enabled:<bool>` | Enable or disable logging for one category.     |
+| `/settings bots enabled:<bool>`                                                                           | Include or exclude bot activity in logs.        |
+| `/settings enabled enabled:<bool>`                                                                        | Turn all member logging on or off.              |
 
 ## Startup
 
 On startup, the bot warms discord.js member and user caches and refreshes member
 snapshots for guilds that have logging enabled and a log channel configured,
-provided the guild is under the `SEED_MEMBER_LIMIT` cap (5000 default). This
-keeps profile updates reliable after restarts. Guilds over the limit are skipped
-with a warning and retain a first-update blind spot for profile, role, timeout,
-boost, and screening events. Enabling a log channel after startup requires a
-restart to warm that guild.
+provided the guild is under the `SEED_MEMBER_LIMIT` cap (5000 default). Guilds
+over the limit are skipped with a warning and retain a first-update blind spot
+for profile, role, timeout, boost, and screening events. When invite logging is
+enabled, startup also snapshots guild invites for guilds with logging and a log
+channel configured, regardless of `SEED_MEMBER_LIMIT`, so join sources can be
+resolved. Granting Manage Guild, setting a log channel, or enabling the
+`invites` toggle after startup takes effect without a restart, but a restart is
+recommended to avoid the first `Unknown` invite; member seeding also benefits
+from a restart.
 
 ## Privacy
 
 Member snapshots are stored only while logging is enabled; when it is disabled,
 joins and leaves are not persisted, so tenure data may be stale after logging is
 re-enabled. Profile snapshots are persisted; role, timeout, boost, screening,
-and moderation changes are log-only. Audit logs are read on demand to attribute
-kicks, bans, unbans, and timeouts and are not persisted. Audit reasons are copied
-into the log channel, so its visibility matters as much as the bot's View Audit
-Log permission. `/logchannel set` warns when `@everyone` can view the channel or
-when the bot cannot view the audit log, so review broad role overrides as well
-and keep the log channel private. Retention enforcement arrives in a later phase.
+and moderation changes are log-only. Invite tracking keeps invite codes, use
+counts, and inviter names in memory only; the cache is rebuilt on startup and is
+not persisted. Invite codes posted to the log channel can be reused by anyone
+who can see them, so keep the channel private. Audit logs are read on demand to
+attribute kicks, bans, unbans, and timeouts and are not persisted. Audit reasons
+are copied into the log channel, so its visibility matters as much as the bot's
+View Audit Log permission. `/logchannel set` warns when `@everyone` can view the
+channel or when the bot cannot view the audit log for kick, ban, unban, and
+timeout attribution or lacks Manage Guild, so review broad role overrides as
+well. Retention enforcement arrives in a later phase.
 
 ## Production
 

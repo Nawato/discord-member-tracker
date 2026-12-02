@@ -60,6 +60,9 @@ export async function handleUnban(ban: GuildBan, deps: TrackerDeps): Promise<voi
   if (!settings.enabled || !settings.logModeration || !channelId) {
     return;
   }
+  if (ban.user.bot && !settings.logBots) {
+    return;
+  }
 
   const match = deps.audit
     ? await deps.audit(ban.guild, 'unban', ban.user.id, Date.now(), { fresh: true })

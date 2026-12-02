@@ -6,6 +6,7 @@ export function createClient(): Client {
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildModeration,
+      GatewayIntentBits.GuildInvites,
     ],
     partials: [Partials.GuildMember],
   });
