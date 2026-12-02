@@ -1,0 +1,66 @@
+import type { EmbedBuilder, Guild, GuildMember } from 'discord.js';
+import type { MemberRepo, MemberSnapshot } from '../db/repositories/members.js';
+import type { SettingsRepo } from '../db/repositories/settings.js';
+import { buildJoin } from '../embeds/join.js';
+import type { Logger } from '../lib/logger.js';
+
+export type TrackerDeps = {
+  settings: SettingsRepo;
+  members: MemberRepo;
+  send: (guild: Guild, channelId: string, embed: EmbedBuilder) => Promise<void>;
+  logger: Logger;
+};
+
+export async function handleJoin(member: GuildMember, deps: TrackerDeps): Promise<void> {
+  const settings = deps.settings.get(member.guild.id);
+  if (!settings.enabled) {
+    return;
+  }
+
+  const now = new Date();
+  const joinedAt = member.joinedAt ?? now;
+  const username = member.user.username;
+  const displayName = member.displayName;
+  const avatarUrl = member.displayAvatarURL({ extension: 'png', size: 128 });
+
+  const snapshot: MemberSnapshot = {
+    guildId: member.guild.id,
+    userId: member.user.id,
+    joinedAt: joinedAt.toISOString(),
+    leftAt: null,
+    username,
+    globalName: member.user.globalName,
+    displayName,
+    avatarUrl,
+    isBot: member.user.bot,
+    lastSeenAt: now.toISOString(),
+  };
+  deps.members.upsert(snapshot);
+
+  const channelId = settings.logChannelId;
+  if (!channelId || !settings.logJoins) {
+    return;
+  }
+  if (snapshot.isBot && !settings.logBots) {
+    return;
+  }
+
+  const embed = buildJoin({
+    userId: snapshot.userId,
+    username,
+    avatarUrl,
+    accountCreatedAt: member.user.createdAt,
+    joinedAt,
+    memberCount: member.guild.memberCount,
+    guildName: member.guild.name,
+  });
+
+  try {
+    await deps.send(member.guild, channelId, embed);
+  } catch (error) {
+    deps.logger.error(
+      { err: error, guildId: snapshot.guildId, userId: snapshot.userId },
+      'Failed to send join log',
+    );
+  }
+}

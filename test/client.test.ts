@@ -8,8 +8,13 @@ describe('client', () => {
 
     expect(client.options.intents.has(GatewayIntentBits.Guilds)).toBe(true);
     expect(client.options.intents.has(GatewayIntentBits.GuildMembers)).toBe(true);
-    expect(client.options.intents.has(GatewayIntentBits.GuildModeration)).toBe(true);
-    expect(client.options.intents.has(GatewayIntentBits.GuildInvites)).toBe(true);
+  });
+
+  it('should disable moderation and invite intents', () => {
+    const client = createClient();
+
+    expect(client.options.intents.has(GatewayIntentBits.GuildModeration)).toBe(false);
+    expect(client.options.intents.has(GatewayIntentBits.GuildInvites)).toBe(false);
   });
 
   it('should disable presence and message content intents', () => {

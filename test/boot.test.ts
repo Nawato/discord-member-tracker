@@ -47,6 +47,7 @@ function makeDeps(overrides: Partial<MockDeps> = {}): BootDeps {
     openDb: vi.fn(() => fakeDb()),
     migrate: vi.fn(() => 1),
     createClient: vi.fn(() => fakeClient()),
+    registerEvents: vi.fn(),
     ...overrides,
   } as unknown as BootDeps;
 }
@@ -67,6 +68,48 @@ describe('boot', () => {
 
     await expect(startBot(deps)).rejects.toBe(failure);
 
+    expect(db.close).toHaveBeenCalledOnce();
+    expect(logger.fatal).toHaveBeenCalledOnce();
+  });
+
+  it('should register events on startup', async () => {
+    const logger = fakeLogger();
+    const db = fakeDb();
+    const client = fakeClient();
+    const registerEvents = vi.fn();
+
+    await startBot(
+      makeDeps({
+        createLogger: vi.fn(() => logger),
+        openDb: vi.fn(() => db),
+        createClient: vi.fn(() => client),
+        registerEvents,
+      }),
+    );
+
+    expect(registerEvents).toHaveBeenCalledOnce();
+    expect(registerEvents).toHaveBeenCalledWith(client, db, logger);
+    expect(registerEvents).toHaveBeenCalledBefore(client.login);
+  });
+
+  it('should clean up on registration failure', async () => {
+    const failure = new Error('Registration failed');
+    const logger = fakeLogger();
+    const db = fakeDb();
+    const client = fakeClient();
+
+    const deps = makeDeps({
+      createLogger: vi.fn(() => logger),
+      openDb: vi.fn(() => db),
+      createClient: vi.fn(() => client),
+      registerEvents: vi.fn(() => {
+        throw failure;
+      }),
+    });
+
+    await expect(startBot(deps)).rejects.toBe(failure);
+
+    expect(client.destroy).toHaveBeenCalledOnce();
     expect(db.close).toHaveBeenCalledOnce();
     expect(logger.fatal).toHaveBeenCalledOnce();
   });

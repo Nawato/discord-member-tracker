@@ -1,0 +1,110 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+export type MemberSnapshot = {
+  guildId: string;
+  userId: string;
+  joinedAt: string | null;
+  leftAt: string | null;
+  username: string | null;
+  globalName: string | null;
+  displayName: string | null;
+  avatarUrl: string | null;
+  isBot: boolean;
+  lastSeenAt: string;
+};
+
+export type MemberRepo = {
+  upsert(member: MemberSnapshot): void;
+  get(guildId: string, userId: string): MemberSnapshot | undefined;
+};
+
+type MemberRow = {
+  guild_id: string;
+  user_id: string;
+  joined_at: string | null;
+  left_at: string | null;
+  username: string | null;
+  global_name: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
+  is_bot: number;
+  last_seen_at: string;
+};
+
+function toSnapshot(row: MemberRow): MemberSnapshot {
+  return {
+    guildId: row.guild_id,
+    userId: row.user_id,
+    joinedAt: row.joined_at,
+    leftAt: row.left_at,
+    username: row.username,
+    globalName: row.global_name,
+    displayName: row.display_name,
+    avatarUrl: row.avatar_url,
+    isBot: row.is_bot !== 0,
+    lastSeenAt: row.last_seen_at,
+  };
+}
+
+export function createMembersRepo(db: DatabaseSync): MemberRepo {
+  const upsertMember = db.prepare(`
+    INSERT INTO members (
+      guild_id,
+      user_id,
+      joined_at,
+      left_at,
+      username,
+      global_name,
+      display_name,
+      avatar_url,
+      is_bot,
+      last_seen_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (guild_id, user_id) DO UPDATE SET
+      joined_at = COALESCE(excluded.joined_at, members.joined_at),
+      left_at = excluded.left_at,
+      username = excluded.username,
+      global_name = excluded.global_name,
+      display_name = excluded.display_name,
+      avatar_url = excluded.avatar_url,
+      is_bot = excluded.is_bot,
+      last_seen_at = excluded.last_seen_at
+  `);
+  const select = db.prepare(`
+    SELECT
+      guild_id,
+      user_id,
+      joined_at,
+      left_at,
+      username,
+      global_name,
+      display_name,
+      avatar_url,
+      is_bot,
+      last_seen_at
+    FROM members
+    WHERE guild_id = ? AND user_id = ?
+  `);
+
+  return {
+    upsert(member) {
+      upsertMember.run(
+        member.guildId,
+        member.userId,
+        member.joinedAt,
+        member.leftAt,
+        member.username,
+        member.globalName,
+        member.displayName,
+        member.avatarUrl,
+        member.isBot ? 1 : 0,
+        member.lastSeenAt,
+      );
+    },
+    get(guildId, userId) {
+      const row = select.get(guildId, userId) as MemberRow | undefined;
+      return row ? toSnapshot(row) : undefined;
+    },
+  };
+}

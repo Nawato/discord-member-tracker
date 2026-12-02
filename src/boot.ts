@@ -4,6 +4,7 @@ import { createClient } from './client.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db/database.js';
 import { migrate } from './db/migrations.js';
+import { registerEvents } from './events/index.js';
 import { createLogger, type Logger } from './lib/logger.js';
 
 export type BootDeps = {
@@ -12,6 +13,7 @@ export type BootDeps = {
   openDb: typeof openDb;
   migrate: typeof migrate;
   createClient: typeof createClient;
+  registerEvents: typeof registerEvents;
 };
 
 export type Bot = {
@@ -83,7 +85,15 @@ function createShutdown(client: Client, db: DatabaseSync, logger: Logger): Bot['
 }
 
 export async function startBot(overrides: Partial<BootDeps> = {}): Promise<Bot> {
-  const deps = { loadConfig, createLogger, openDb, migrate, createClient, ...overrides };
+  const deps = {
+    loadConfig,
+    createLogger,
+    openDb,
+    migrate,
+    createClient,
+    registerEvents,
+    ...overrides,
+  };
 
   let logger: Logger | undefined;
   let db: DatabaseSync | undefined;
@@ -118,6 +128,8 @@ export async function startBot(overrides: Partial<BootDeps> = {}): Promise<Bot> 
         'Client ready',
       );
     });
+
+    deps.registerEvents(bootClient, openedDb, bootLogger);
 
     await bootClient.login(config.discordToken);
 

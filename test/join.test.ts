@@ -1,0 +1,145 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { Collection, EmbedBuilder, type Guild, type GuildMember } from 'discord.js';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { createMembersRepo, type MemberRepo } from '../src/db/repositories/members.js';
+import { createSettingsRepo, type SettingsRepo } from '../src/db/repositories/settings.js';
+import { handleJoin, type TrackerDeps } from '../src/events/join.js';
+import type { Logger } from '../src/lib/logger.js';
+import { openTestDb } from './helpers/db.js';
+
+const guildId = 'guild-1';
+const userId = 'user-1';
+const channelId = 'channel-1';
+const joinedAt = new Date('2026-01-02T03:04:05.000Z');
+const createdAt = new Date('2024-01-01T00:00:00.000Z');
+const avatarUrl = 'https://cdn.example/avatar.png';
+
+function fakeGuild(): Guild {
+  return { id: guildId, name: 'Test Guild', memberCount: 42 } as unknown as Guild;
+}
+
+function fakeMember(
+  guild: Guild,
+  options: { bot?: boolean; joinedAt?: Date | null } = {},
+): GuildMember {
+  return {
+    guild,
+    user: {
+      id: userId,
+      username: 'test_user',
+      globalName: 'Test User',
+      bot: options.bot ?? false,
+      createdAt,
+    },
+    joinedAt: options.joinedAt === undefined ? joinedAt : options.joinedAt,
+    displayName: 'Test Display',
+    roles: { cache: new Collection() },
+    displayAvatarURL: () => avatarUrl,
+  } as unknown as GuildMember;
+}
+
+describe('join', () => {
+  let db: DatabaseSync;
+  let settings: SettingsRepo;
+  let members: MemberRepo;
+  let send: Mock<TrackerDeps['send']>;
+  let error: ReturnType<typeof vi.fn>;
+  let logger: Logger;
+  let guild: Guild;
+
+  beforeEach(() => {
+    db = openTestDb();
+    settings = createSettingsRepo(db);
+    members = createMembersRepo(db);
+    send = vi.fn<TrackerDeps['send']>();
+    error = vi.fn();
+    logger = { error } as unknown as Logger;
+    guild = fakeGuild();
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  function deps(): TrackerDeps {
+    return { settings, members, send, logger };
+  }
+
+  it('should store member and send embed', async () => {
+    settings.setChannel(guildId, channelId);
+
+    await handleJoin(fakeMember(guild), deps());
+
+    expect(members.get(guildId, userId)).toMatchObject({
+      guildId,
+      userId,
+      joinedAt: joinedAt.toISOString(),
+      leftAt: null,
+      username: 'test_user',
+      globalName: 'Test User',
+      displayName: 'Test Display',
+      avatarUrl,
+      isBot: false,
+      lastSeenAt: expect.any(String),
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(guild, channelId, expect.any(EmbedBuilder));
+    expect(send.mock.calls[0]?.[2].data.title).toBe('Member joined');
+  });
+
+  it('should skip disabled guild', async () => {
+    settings.setChannel(guildId, channelId);
+    settings.setEnabled(guildId, false);
+
+    await handleJoin(fakeMember(guild), deps());
+
+    expect(send).not.toHaveBeenCalled();
+    expect(members.get(guildId, userId)).toBeUndefined();
+  });
+
+  it('should skip send when channel unset', async () => {
+    await handleJoin(fakeMember(guild), deps());
+
+    expect(send).not.toHaveBeenCalled();
+    expect(members.get(guildId, userId)).toBeDefined();
+  });
+
+  it('should skip send when joins off', async () => {
+    settings.setChannel(guildId, channelId);
+    settings.setCategory(guildId, 'joins', false);
+
+    await handleJoin(fakeMember(guild), deps());
+
+    expect(send).not.toHaveBeenCalled();
+    expect(members.get(guildId, userId)).toBeDefined();
+  });
+
+  it('should skip bot when bot logging off', async () => {
+    settings.setChannel(guildId, channelId);
+
+    await handleJoin(fakeMember(guild, { bot: true }), deps());
+
+    expect(send).not.toHaveBeenCalled();
+    expect(members.get(guildId, userId)?.isBot).toBe(true);
+  });
+
+  it('should store join date when missing', async () => {
+    await handleJoin(fakeMember(guild, { joinedAt: null }), deps());
+
+    expect(members.get(guildId, userId)?.joinedAt).toEqual(expect.any(String));
+  });
+
+  it('should log send failure', async () => {
+    settings.setChannel(guildId, channelId);
+    send.mockRejectedValue(new Error('boom'));
+
+    await expect(handleJoin(fakeMember(guild), deps())).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error), guildId, userId }),
+      'Failed to send join log',
+    );
+    expect(members.get(guildId, userId)).toBeDefined();
+  });
+});
